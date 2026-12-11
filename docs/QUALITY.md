@@ -53,17 +53,17 @@ On an eligible private GitHub repository, enable GitHub Code Security and set th
 ## Deferred work
 
 - The FSM executes its reference model now. The engine state-vocabulary check activates when `PipelineState` is available. Testing engine stage transitions and rollback requires the runtime interface.
-- Weighted bootstrap and the chi-squared stratified sampler use synthetic implementations. The determinism and stationarity checks also exercise the real balanced scaffold splitter.
+- The bootstrap and balanced scaffold checks use synthetic input populations and exercise the engine's resampling entry points. The Markov convergence case uses a synthetic chain with a known stationary distribution.
 - The strategy defines the production decision table, RDKit-backed metamorphic checks, dynamic all-uses measurement, mutation runs and full-pipeline evaluation. These require the relevant engine entry points, model artefacts or milestone fixtures.
 - Repository protection and reviewer assignment require repository administration. The SCM plan records the required settings and reviewer responsibilities.
 
 ## Verification
 
-Python syntax was checked against the 3.10 grammar. Isolated execution verified the FSM structure, synthetic def-use answers and PR title rule. The workflow and issue-template YAML parsed. The workspace could not start the project's Python launcher or install a replacement through `uv`, so the full pytest suite, coverage gate and linters still need a runnable environment.
+Python syntax was checked against the 3.10 grammar. Isolated execution passed the FSM structural checks and all 67 illegal event cases, 12 synthetic def-use cases and seven PR title examples. The workflow and issue-template YAML parsed. The workspace could not start the project's Python launcher or install a replacement through `uv`, so the full pytest suite, coverage gate and linters still need a runnable environment.
 
 ## Requests to the engine track
 
-- Align Pandera's declared dependency and import in `pyproject.toml` and `src/dse/contracts/schemas.py`. The declared range is below 0.23, and the imported `pandera.pandas` module was introduced in 0.24. This prevents fresh-install collection wherever contracts are imported. [Pandera 0.24 documentation](https://pandera.readthedocs.io/en/v0.24.0/)
+- Raise Pandera's lower bound to 0.24 if retaining the `pandera.pandas` import. The engine track widened the range to `>=0.22,<0.26`, which allows a compatible fresh install but still declares support for 0.22 and 0.23. The imported module was introduced in 0.24. [Pandera 0.24 documentation](https://pandera.readthedocs.io/en/v0.24.0/)
 - Move RDKit into an optional chemistry extra. CI currently installs the declared package and removes RDKit from its test environment before `pytest -q`. Keep chemistry imports lazy so the test and contract paths remain importable in that environment.
 - Replace Python 3.11-only `datetime.UTC` in `dse.utils.provenance` and any other core modules with a Python 3.10-compatible equivalent.
 - Review the initial DFG findings for unused `cls` parameters in three Pydantic validators and probe-only RDKit imports in the chemistry modules. The configured dead-store gate treats those as local definitions. Use an explicit discard binding where the protocol permits it, or propose a narrower policy for framework parameters with a rationale.

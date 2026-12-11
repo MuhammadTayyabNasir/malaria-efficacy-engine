@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import subprocess
 import sys
 import time
 import warnings
@@ -42,6 +42,32 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import requests
+
+
+def ensure(package: str, import_name: str | None = None) -> None:
+    """Install a package if the image does not already carry it.
+
+    Kaggle's Python 3.13 image dropped RDKit from the preinstalled set, and the first
+    run of this notebook died on ``import rdkit`` *after* a 697-second download had
+    already completed.  Installing up front, before any expensive work, means a missing
+    dependency costs seconds instead of a quota slot.
+    """
+    name = import_name or package.split("[")[0].split("==")[0]
+    try:
+        __import__(name)
+        return
+    except ImportError:
+        pass
+    print(f"installing {package} ...", flush=True)
+    subprocess.check_call(
+        [sys.executable, "-m", "pip", "install", "-q", "--no-input", package]
+    )
+    __import__(name)
+    print(f"  {package} ready", flush=True)
+
+
+for _pkg, _mod in [("rdkit", "rdkit"), ("pyarrow", "pyarrow"), ("scikit-learn", "sklearn")]:
+    ensure(_pkg, _mod)
 
 warnings.filterwarnings("ignore")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -133,7 +159,23 @@ def fetch_chembl() -> pd.DataFrame:
     return df
 
 
-raw = fetch_chembl()
+def load_raw() -> pd.DataFrame:
+    """Reuse an attached snapshot when one exists, otherwise download.
+
+    The ChEMBL pull takes ~700 s and is identical between runs within a release.  Once
+    the snapshot has been published as a Kaggle dataset and attached to this kernel, a
+    rerun reads it from local disk in under a second.  Re-downloading unchanged data on
+    every iteration is the single biggest waste of quota available to us.
+    """
+    for candidate in Path("/kaggle/input").glob("*/chembl_pf_raw.parquet"):
+        frame = pd.read_parquet(candidate)
+        log.info("reusing attached snapshot %s: %d rows", candidate, len(frame))
+        return frame
+    log.info("no snapshot attached; downloading from ChEMBL")
+    return fetch_chembl()
+
+
+raw = load_raw()
 raw.to_parquet(OUT / "chembl_pf_raw.parquet", index=False)
 
 RESULTS["q1_raw"] = {

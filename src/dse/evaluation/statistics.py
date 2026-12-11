@@ -34,13 +34,22 @@ Holm (1979), *Scandinavian Journal of Statistics* 6(2):65-70.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Final
+from typing import Final
 
 import numpy as np
+import numpy.typing as npt
 from scipy import stats
 
 logger = logging.getLogger(__name__)
+
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+
 
 DEFAULT_ALPHA: Final[float] = 0.05
 DEFAULT_BOOTSTRAP_ROUNDS: Final[int] = 2000
@@ -135,9 +144,9 @@ def _order_by_label(y_true: FloatArray, *scores: FloatArray) -> tuple[FloatArray
     """Stack scores with positives first, as DeLong's formulation requires."""
     y_true = np.asarray(y_true).ravel()
     unique = np.unique(y_true)
-    if not np.array_equal(unique, np.array([0, 1])) and not np.array_equal(unique, np.array([0])):
-        if not set(unique.tolist()) <= {0, 1}:
-            raise ValueError(f"y_true must be binary 0/1, found values {unique.tolist()}")
+    observed_labels: set[int] = {int(v) for v in np.asarray(unique).ravel().tolist()}
+    if not observed_labels <= {0, 1}:
+        raise ValueError(f"y_true must be binary 0/1, found values {sorted(observed_labels)}")
     order = np.argsort(-y_true, kind="stable")
     n_pos = int((y_true == 1).sum())
     stacked = np.vstack([np.asarray(s).ravel()[order] for s in scores])
@@ -383,8 +392,12 @@ def holm_bonferroni(
 
 
 def required_sample_size(
-    auc_null: float = 0.80, auc_alt: float = 0.83, *, positive_rate: float = 0.2,
-    alpha: float = DEFAULT_ALPHA, power: float = 0.80
+    auc_null: float = 0.80,
+    auc_alt: float = 0.83,
+    *,
+    positive_rate: float = 0.2,
+    alpha: float = DEFAULT_ALPHA,
+    power: float = 0.80,
 ) -> int:
     """Test-set size needed to detect an AUC difference, by Hanley-McNeil.
 

@@ -26,6 +26,9 @@ class Site:
         return {"name": self.name, "line": self.line, "column": self.column}
 
 
+State: TypeAlias = dict[str, set[Site | None]]
+
+
 @dataclass(frozen=True)
 class Access:
     kind: Kind
@@ -69,12 +72,13 @@ class Graph:
         self.connect(self.block(function.body, ends, targets), stop)
 
     def free_reads(self) -> set[str]:
+        local_keys = self.locals - self.external
         return {
             access.key
             for node in self.nodes
             if (access := node.access) is not None
             and access.kind == "use"
-            and access.key not in (self.locals - self.external)
+            and access.key not in local_keys
             and access.key not in self.globals
         }
 
@@ -89,9 +93,13 @@ class Graph:
         return index
 
     def access(
-        self, kind: Kind, name: str,
+        self,
+        kind: Kind,
+        name: str,
         syntax: ast.expr | ast.stmt | ast.arg | ast.alias | ast.excepthandler | ast.pattern,
-        ends: Frontier, *, enclosing: bool = False
+        ends: Frontier,
+        *,
+        enclosing: bool = False,
     ) -> Frontier:
         key = name
         if not enclosing:
@@ -106,28 +114,22 @@ class Graph:
             ends = self.expression(expression, ends)
         return ends
 
-    def expression(  # noqa: PLR0911, PLR0912
-        self, expression: ast.AST | None, ends: Frontier
-    ) -> Frontier:
+    def expression(self, expression: ast.AST | None, ends: Frontier) -> Frontier:  # noqa: PLR0911
         match expression:
             case None:
                 return ends
             case ast.Name(id=name, ctx=ast.Load()):
                 return self.access("use", name, expression, ends)
-            case ast.NamedExpr(target=ast.Name(id=name), value=value):
+            case ast.NamedExpr(target=ast.Name(id=name) as target, value=assigned):
                 return self.access(
-                    "define", name, expression.target, self.expression(value, ends), enclosing=True
+                    "define", name, target, self.expression(assigned, ends), enclosing=True
                 )
             case ast.IfExp(test=test, body=yes, orelse=no):
                 when_true, when_false = self.condition(test, ends)
                 return self.expression(yes, when_true) | self.expression(no, when_false)
-            case ast.BoolOp(values=values):
-                branch = self.expression(values[0], ends)
-                exits = set(branch)
-                for value in values[1:]:
-                    branch = self.expression(value, branch)
-                    exits.update(branch)
-                return exits
+            case ast.BoolOp():
+                when_true, when_false = self.condition(expression, ends)
+                return when_true | when_false
             case ast.Compare(left=left, comparators=comparators):
                 branch = self.expression(left, ends)
                 exits = set()
@@ -145,9 +147,10 @@ class Graph:
                 return ends
             case _:
                 evaluated = self.expressions(list(ast.iter_child_nodes(expression)), ends)
-                if self.error_target is not None and isinstance(
+                may_raise = isinstance(
                     expression, (ast.Call, ast.Attribute, ast.Subscript, ast.BinOp, ast.UnaryOp)
-                ):
+                )
+                if may_raise and self.error_target is not None:
                     self.connect(evaluated, self.error_target)
                 return evaluated
 
@@ -189,7 +192,8 @@ class Graph:
                 return self.expression(target, ends)
 
     def comprehension(
-        self, expression: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp,
+        self,
+        expression: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp,
         ends: Frontier,
     ) -> Frontier:
         first, *rest = expression.generators
@@ -201,9 +205,10 @@ class Graph:
             if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
         }
         self.scopes.append(shadow)
-        values = [expression.key, expression.value] if isinstance(expression, ast.DictComp) else [
-            expression.elt
-        ]
+        if isinstance(expression, ast.DictComp):
+            values = [expression.key, expression.value]
+        else:
+            values = [expression.elt]
 
         def clause(index: int, inputs: Frontier) -> Frontier:
             generator = expression.generators[index]
@@ -233,7 +238,7 @@ class Graph:
         self.error_target = previous_error_target
         return ends
 
-    def statement(  # noqa: PLR0911, PLR0912, PLR0915
+    def statement(  # noqa: PLR0911
         self, statement: ast.stmt, ends: Frontier, targets: Targets
     ) -> Frontier:
         match statement:
@@ -280,12 +285,14 @@ class Graph:
                 return success
             case ast.For() | ast.AsyncFor() | ast.While():
                 return self.loop(statement, ends, targets)
-            case ast.Break() | ast.Continue():
-                self.connect(ends, targets.leave_loop if isinstance(statement, ast.Break)
-                             else targets.repeat_loop)
+            case ast.Break():
+                self.connect(ends, targets.leave_loop)
                 return set()
-            case ast.Return(value=value):
-                self.connect(self.expression(value, ends), targets.stop)
+            case ast.Continue():
+                self.connect(ends, targets.repeat_loop)
+                return set()
+            case ast.Return(value=returned):
+                self.connect(self.expression(returned, ends), targets.stop)
                 return set()
             case ast.Raise(exc=exc, cause=cause):
                 self.connect(self.expressions([exc, cause], ends), targets.error)
@@ -309,9 +316,7 @@ class Graph:
             case _:
                 return self.expressions(list(ast.iter_child_nodes(statement)), ends)
 
-    def nested_definition(
-        self, definition: Function | ast.ClassDef, ends: Frontier
-    ) -> Frontier:
+    def nested_definition(self, definition: Function | ast.ClassDef, ends: Frontier) -> Frontier:
         ends = self.expressions(definition.decorator_list, ends)
         if isinstance(definition, ast.ClassDef):
             ends = self.expressions([*definition.bases, *definition.keywords], ends)
@@ -338,8 +343,13 @@ class Graph:
         return {after}
 
     def try_statement(
-        self, body: list[ast.stmt], handlers: list[ast.ExceptHandler],
-        otherwise: list[ast.stmt], final: list[ast.stmt], ends: Frontier, targets: Targets,
+        self,
+        body: list[ast.stmt],
+        handlers: list[ast.ExceptHandler],
+        otherwise: list[ast.stmt],
+        final: list[ast.stmt],
+        ends: Frontier,
+        targets: Targets,
     ) -> Frontier:
         def route(destination: int) -> int:
             if not final:
@@ -351,7 +361,9 @@ class Graph:
         finished = self.node(set())
         normal = route(finished)
         abrupt = Targets(
-            route(targets.stop), route(targets.error), route(targets.leave_loop),
+            route(targets.stop),
+            route(targets.error),
+            route(targets.leave_loop),
             route(targets.repeat_loop),
         )
         dispatch = self.node(set())
@@ -366,6 +378,7 @@ class Graph:
                 self.connect(self.block(handler.body, entry, abrupt), normal)
                 continue
             entry = self.access("define", name, handler, entry)
+
             def clear(destination: int, name: str, handler: ast.ExceptHandler) -> int:
                 cleanup = self.access("delete", name, handler, set())
                 self.connect(cleanup, destination)
@@ -373,10 +386,19 @@ class Graph:
 
             self.connect(
                 self.block(
-                    handler.body, entry,
-                    Targets(*(clear(destination, name, handler) for destination in (
-                        abrupt.stop, abrupt.error, abrupt.leave_loop, abrupt.repeat_loop,
-                    ))),
+                    handler.body,
+                    entry,
+                    Targets(
+                        *(
+                            clear(destination, name, handler)
+                            for destination in (
+                                abrupt.stop,
+                                abrupt.error,
+                                abrupt.leave_loop,
+                                abrupt.repeat_loop,
+                            )
+                        )
+                    ),
                 ),
                 clear(normal, name, handler),
             )
@@ -414,7 +436,6 @@ class Graph:
 def reaching_definitions(graph: Graph) -> tuple[dict[Site, set[Site]], set[Site]]:
     """Propagate may-reach sets including an explicit undefined binding at joins."""
     keys = graph.locals - graph.external
-    State: TypeAlias = dict[str, set[Site | None]]
     incoming: dict[int, State] = {0: {key: {None} for key in keys}}
     queue = deque([0])
     chains: dict[Site, set[Site]] = defaultdict(set)
@@ -443,9 +464,9 @@ def reaching_definitions(graph: Graph) -> tuple[dict[Site, set[Site]], set[Site]
                 state = {**state, access.key: {binding}}
         for successor in node.successors:
             previous = incoming.get(successor)
-            merged = state if previous is None else {
-                key: previous[key] | state[key] for key in keys
-            }
+            merged = (
+                state if previous is None else {key: previous[key] | state[key] for key in keys}
+            )
             if merged != previous:
                 incoming[successor] = merged
                 queue.append(successor)
@@ -517,8 +538,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             filename = path.as_posix()
             results.append({"file": filename, **report.as_json()})
             table.add_row(
-                filename, f"{report.function}:{report.line}", f"{report.all_defs_coverage:.1%}",
-                str(len(report.dead_stores)), str(len(report.use_before_def)),
+                filename,
+                f"{report.function}:{report.line}",
+                f"{report.all_defs_coverage:.1%}",
+                str(len(report.dead_stores)),
+                str(len(report.use_before_def)),
             )
             failed |= bool(report.dead_stores or report.use_before_def)
     print(json.dumps(results, indent=2))

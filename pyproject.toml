@@ -29,6 +29,7 @@ dependencies = [
     # exist before 0.21, and 0.20 silently resolves without it.
     "pandera>=0.22,<0.26",
     "pyyaml>=6.0",
+    "pyarrow>=16.0",
     "requests>=2.32",
     "tenacity>=9.0",
     "joblib>=1.4",
@@ -117,10 +118,28 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "ARG", "PTH", "RUF", "S", "PL"]
-ignore = ["S101", "PLR0913"]
+ignore = [
+    "S101",    # assert: used throughout the test suite and the smoke script by design
+    "PLR0913", # argument count: the pipeline stages legitimately take many keyword args
+    # Function-level imports are a deliberate architectural choice, not an oversight.
+    # RDKit and torch are heavy, optional dependencies; importing them lazily is what
+    # lets `import dse` succeed, and the unit suite run, on a machine that has neither.
+    # CI explicitly exercises that path ("Exercise core with optional engines absent").
+    "PLC0415",
+    # Threshold literals in comparisons. Domain constants that matter live in
+    # dse.contracts.schemas and are imported by name; the remainder are structural
+    # checks such as `array.ndim != 2`, which a named constant makes less readable.
+    "PLR2004",
+]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S", "PLR2004", "ARG"]
+"tests/**" = ["S", "ARG", "PLR0917"]
+# pandera requires `class Config` attributes to be plain mutable literals; ClassVar
+# annotations are not accepted by its metaclass.
+"src/dse/contracts/schemas.py" = ["RUF012"]
+# A static analyser is inherently branch-heavy: it dispatches over the AST node types.
+# Splitting the dispatch to satisfy a complexity counter would make it harder to read.
+"scripts/quality/dfg_coverage.py" = ["PLR0912", "PLR0917"]
 
 [tool.black]
 line-length = 100
@@ -132,6 +151,10 @@ strict = true
 warn_unused_ignores = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
+# pandera ships no type stubs, so DataFrameModel resolves to Any and every schema class
+# would be reported as "cannot subclass Any". The schemas are validated at runtime by
+# pandera itself and statically by the boundary suite, so this loses no real checking.
+disallow_subclassing_any = false
 plugins = ["pydantic.mypy"]
 
 [tool.bandit]

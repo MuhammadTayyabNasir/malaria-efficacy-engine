@@ -26,7 +26,6 @@ divergence the model is meant to exploit.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from typing import Any, Final
 
 import pandas as pd
@@ -72,7 +71,9 @@ class GhoError(RuntimeError):
     stop=stop_after_attempt(4),
     reraise=True,
 )
-def fetch_indicator(indicator_code: str, *, session: requests.Session | None = None) -> pd.DataFrame:
+def fetch_indicator(
+    indicator_code: str, *, session: requests.Session | None = None
+) -> pd.DataFrame:
     """Download one GHO indicator as a dataframe of its raw OData rows."""
     if not indicator_code or not indicator_code.replace("_", "").isalnum():
         raise ValueError(f"indicator_code must be alphanumeric, got {indicator_code!r}")
@@ -97,7 +98,12 @@ def fetch_indicator(indicator_code: str, *, session: requests.Session | None = N
         return pd.DataFrame()
 
     frame = pd.DataFrame(rows)
-    logger.info("GHO %s: %d rows, %d spatial units", indicator_code, len(frame), frame["SpatialDim"].nunique())
+    logger.info(
+        "GHO %s: %d rows, %d spatial units",
+        indicator_code,
+        len(frame),
+        frame["SpatialDim"].nunique(),
+    )
     return frame
 
 
@@ -211,7 +217,7 @@ def build_epidemiology_table(
         int(validated["year"].min()),
         int(validated["year"].max()),
     )
-    return validated  # type: ignore[return-value]
+    return validated
 
 
 def attach_resistance(
@@ -247,7 +253,7 @@ def attach_resistance(
         int(measured.sum()),
         len(merged),
     )
-    return EpidemiologySchema.validate(merged)  # type: ignore[return-value]
+    return EpidemiologySchema.validate(merged)
 
 
 def latest_year(epi: pd.DataFrame, region_code: str) -> int | None:

@@ -19,7 +19,7 @@ purpose.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any, Literal
 
@@ -127,9 +127,7 @@ class RawBioactivitySchema(pa.DataFrameModel):
     standard_relation: Series[str] = pa.Field(nullable=True)
     standard_value: Series[float] = pa.Field(nullable=True)
     standard_units: Series[str] = pa.Field(nullable=True)
-    pchembl_value: Series[float] = pa.Field(
-        nullable=True, ge=PCHEMBL_MIN, le=PCHEMBL_MAX
-    )
+    pchembl_value: Series[float] = pa.Field(nullable=True, ge=PCHEMBL_MIN, le=PCHEMBL_MAX)
     retrieved_at: Series[pa.DateTime] = pa.Field(nullable=False)
 
     class Config:
@@ -166,9 +164,7 @@ class EpidemiologySchema(pa.DataFrameModel):
     """The fast-changing side of the join: one row per (disease, region, year)."""
 
     disease_key: Series[str] = pa.Field(nullable=False)
-    region_code: Series[str] = pa.Field(
-        nullable=False, str_length={"min_value": 2, "max_value": 8}
-    )
+    region_code: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2, "max_value": 8})
     year: Series[int] = pa.Field(ge=EPI_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
     prevalence_per_1000: Series[float] = pa.Field(
         ge=PREVALENCE_MIN, le=PREVALENCE_MAX, nullable=False

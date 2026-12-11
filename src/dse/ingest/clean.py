@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from dse.contracts.schemas import (
@@ -48,6 +49,13 @@ if TYPE_CHECKING:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+
+
 #: Relations that denote a bounded, not an exact, measurement.
 CENSORED_RELATIONS: Final[frozenset[str]] = frozenset({">", "<", ">=", "<=", "~", ">>", "<<"})
 
@@ -55,6 +63,9 @@ CENSORED_RELATIONS: Final[frozenset[str]] = frozenset({">", "<", ">=", "<=", "~"
 #: One log unit is a tenfold disagreement in potency.  Replicates that disagree by more
 #: than that are not replicates.
 DEFAULT_MAX_DUPLICATE_SPREAD: Final[float] = 1.0
+
+#: An InChIKey is always 27 characters: 14-10-1 blocks joined by hyphens.
+INCHIKEY_LENGTH: Final[int] = 27
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,9 +103,7 @@ def _require_rdkit() -> None:
         ) from exc
 
 
-def standardise_molecule(
-    smiles: str, *, strip_salts: bool = True
-) -> tuple[str, str, float] | None:
+def standardise_molecule(smiles: str, *, strip_salts: bool = True) -> tuple[str, str, float] | None:
     """Standardise one SMILES.
 
     Returns ``(canonical_smiles, inchikey, molecular_weight)``, or ``None`` when the
@@ -127,11 +136,11 @@ def standardise_molecule(
         canonical = Chem.MolToSmiles(mol, canonical=True)
         inchikey = Chem.MolToInchiKey(mol)
         weight = float(Descriptors.MolWt(mol))
-    except Exception:  # noqa: BLE001 - RDKit raises a wide family of C++ exceptions
+    except Exception:
         logger.debug("Standardisation failed for SMILES %r", smiles[:120])
         return None
 
-    if not canonical or not inchikey or len(inchikey) != 27:
+    if not canonical or not inchikey or len(inchikey) != INCHIKEY_LENGTH:
         return None
     return canonical, inchikey, weight
 
@@ -247,9 +256,7 @@ def clean_bioactivity(
     )
 
     # --- C7: label ---------------------------------------------------------------
-    clean["activity_label"] = (
-        clean["pchembl_value"] >= config.activity_threshold
-    ).astype(int)
+    clean["activity_label"] = (clean["pchembl_value"] >= config.activity_threshold).astype(int)
 
     report.rows_out = len(clean)
     logger.info(
@@ -261,7 +268,7 @@ def clean_bioactivity(
         100 * float(clean["activity_label"].mean()),
     )
     validated = CleanBioactivitySchema.validate(clean.reset_index(drop=True))
-    return validated, report  # type: ignore[return-value]
+    return validated, report
 
 
 def _empty_clean_frame() -> pd.DataFrame:
@@ -300,6 +307,7 @@ def pchembl_to_nanomolar(pchembl: float | FloatArray) -> float | FloatArray:
 __all__ = [
     "CENSORED_RELATIONS",
     "DEFAULT_MAX_DUPLICATE_SPREAD",
+    "INCHIKEY_LENGTH",
     "CleaningConfig",
     "class_balance",
     "clean_bioactivity",

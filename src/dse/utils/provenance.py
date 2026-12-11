@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -64,7 +64,7 @@ def git_commit(repo_root: str | Path | None = None) -> str | None:
     """
     root = Path(repo_root) if repo_root else Path.cwd()
     try:
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             ["git", "rev-parse", "HEAD"],  # noqa: S607
             cwd=root,
             capture_output=True,
@@ -99,8 +99,8 @@ def build_manifest(
         source_url=source_url,
         source_version=source_version,
         licence=licence,
-        retrieved_at=datetime.now(UTC),
-        row_count=int(len(frame)),
+        retrieved_at=datetime.now(timezone.utc),
+        row_count=len(frame),
         column_count=int(frame.shape[1]),
         sha256=sha256_dataframe(frame),
         produced_by_commit=git_commit(repo_root),

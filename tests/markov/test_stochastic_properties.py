@@ -9,6 +9,7 @@ import pytest
 from numpy.typing import NDArray
 from scipy.stats import chisquare
 
+from dse.evaluation.statistics import bootstrap_metric_ci
 from dse.splits.scaffold import scaffold_split
 
 pytestmark = pytest.mark.markov
@@ -30,12 +31,20 @@ def estimate_transition_matrix(states: Sequence[int], n_states: int) -> NDArray[
 def test_seed_determinism(seed: int) -> None:
     """Bootstrap indices and weighted summaries must be stable within a seeded run."""
     population = np.linspace(0.0, 1.0, 128)
+    labels = (population > 0.5).astype(np.float64)
 
     def bootstrap(run_seed: int) -> bytes:
-        indices = np.random.default_rng(run_seed).integers(population.size, size=(64, 128))
-        sample = population[indices]
-        weighted = np.average(sample, axis=1, weights=np.where(sample > 0.5, 2.0, 1.0))
-        return indices.tobytes() + weighted.tobytes()
+        draws = []
+
+        def weighted_mean(target: NDArray[np.float64], scores: NDArray[np.float64]) -> float:
+            draws.append(scores.tobytes())
+            return float(np.average(scores, weights=np.where(target == 1, 2.0, 1.0)))
+
+        interval = bootstrap_metric_ci(
+            labels, population, weighted_mean, n_rounds=64, seed=run_seed, stratified=False
+        )
+        assert len(draws) == 65
+        return b"".join(draws) + np.asarray(interval, dtype=np.float64).tobytes()
 
     assert bootstrap(seed) == bootstrap(seed)
     # Independent uniform draws would collide on the first 64 indices with probability 128**-64.
@@ -108,23 +117,30 @@ def test_transition_estimator_known_counts() -> None:
         estimate_transition_matrix([0, 1], n_states=2)
 
 
-def stratified_labels(
-    generator: np.random.Generator, strata: NDArray[np.int64], draws: int
-) -> NDArray[np.int64]:
-    """Draw independently within each stratum and retain the stratum axis for checking quotas."""
-    indices = generator.integers(strata.shape[1], size=(len(strata), draws))
-    return np.asarray(np.take_along_axis(strata, indices, axis=1), dtype=np.int64)
-
-
 @pytest.mark.parametrize("stratum", [0, 1])
-def test_stratified_sampler_goodness_of_fit(rng: np.random.Generator, stratum: int) -> None:
+def test_stratified_sampler_goodness_of_fit(stratum: int) -> None:
     """Detect a sampler that silently pools strata with different label distributions."""
-    strata = np.array([[0, 0, 0, 1], [1, 1, 1, 0]], dtype=np.int64)
-    draws = 2_000
-    sample = stratified_labels(rng, strata, draws)
-    assert sample.shape == (len(strata), draws)
-    observed = np.bincount(sample[stratum], minlength=2)
-    expected = np.bincount(strata[stratum], minlength=2) * draws / strata.shape[1]
+    per_class, rounds = 32, 128
+    classes = np.repeat([0.0, 1.0], per_class)
+    row_ids = np.arange(classes.size, dtype=np.float64)
+    # The stratifying labels have fixed quotas. A second label with different rates
+    # in the two strata reveals biased resampling within either quota.
+    secondary = np.tile(np.array([0, 0, 0, 1], dtype=np.int64), classes.size // 4)
+    secondary[per_class:] = 1 - secondary[per_class:]
+    sampled: list[NDArray[np.int64]] = []
+
+    def observe(target: NDArray[np.float64], scores: NDArray[np.float64]) -> float:
+        rows = scores.astype(np.int64)
+        np.testing.assert_array_equal(target, classes[rows])
+        selected = rows[target == stratum]
+        assert selected.size == per_class
+        sampled.append(secondary[selected])
+        return float(scores.mean())
+
+    bootstrap_metric_ci(classes, row_ids, observe, n_rounds=rounds, seed=2025)
+    assert len(sampled) == rounds + 1
+    observed = np.bincount(np.concatenate(sampled[1:]), minlength=2)
+    expected = np.bincount(secondary[classes == stratum], minlength=2) * rounds
     # Independent within-stratum draws give a nominal false rejection probability
     # of 1% per stratum (at most 2% jointly) under the chi-squared approximation.
     assert float(chisquare(observed, f_exp=expected).pvalue) >= 0.01

@@ -37,9 +37,17 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+
 
 SplitStrategy = Literal["scaffold", "balanced_scaffold", "stratified_scaffold", "random"]
 
@@ -221,11 +229,11 @@ def _shuffle_within_size_bands(
             band.append(group)
             current_size = len(group)
             continue
-        rng.shuffle(band)  # type: ignore[arg-type]
+        rng.shuffle(band)
         out.extend(band)
         band = [group]
         current_size = len(group)
-    rng.shuffle(band)  # type: ignore[arg-type]
+    rng.shuffle(band)
     out.extend(band)
     return out
 
@@ -241,7 +249,7 @@ def _order_for_stratification(
     """
     rng = np.random.default_rng(seed)
     rates = [(float(labels[g].mean()), len(g), g) for g in members]
-    rng.shuffle(rates)  # type: ignore[arg-type]
+    rng.shuffle(rates)
     rates.sort(key=lambda t: (-t[0], -t[1]))
     ordered: list[list[int]] = []
     left, right = 0, len(rates) - 1
@@ -263,6 +271,7 @@ def _scaffold_overlap(
     evaluation rests on.  A non-zero value means the split is leaking and every number
     downstream is inflated.
     """
+
     def keys(idx: list[int]) -> set[str]:
         return {scaffolds[i] for i in idx if scaffolds[i]}
 

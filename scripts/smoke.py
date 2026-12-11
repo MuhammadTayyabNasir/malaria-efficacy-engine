@@ -21,8 +21,8 @@ import logging
 import sys
 import time
 import traceback
-from datetime import UTC, datetime
-from typing import Callable
+from collections.abc import Callable
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -35,26 +35,26 @@ log = logging.getLogger("smoke")
 # chloroquine in a different SMILES writing (to exercise canonical deduplication) and
 # one unparseable string (to exercise the failure path).
 SAMPLE_SMILES: list[str] = [
-    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",            # chloroquine
-    "CC(C)(C)NCC(O)c1ccc(O)c(CO)c1",                 # salbutamol
-    "CN1CCC[C@H]1c1cccnc1",                          # nicotine
-    "CC(=O)Oc1ccccc1C(=O)O",                         # aspirin
-    "CC12CCC(CC1)C(C)(C)O2",                         # eucalyptol
-    "COc1cc2c(cc1OC)C(=O)C(CC2)Cc1ccc(OC)c(OC)c1",   # papaverine-like
-    "Clc1ccc2nccc(C(O)C3CC4CCN3CC4C=C)c2c1",         # chloroquine-family quinoline
-    "CC1=C(C(=O)Nc2ccccc2)c2ccccc2N1",               # indole amide
-    "O=C(O)c1ccccc1O",                               # salicylic acid
-    "CCOC(=O)c1ccccc1N",                             # benzocaine
-    "CC(C)NCC(O)COc1cccc2ccccc12",                   # propranolol
+    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",  # chloroquine
+    "CC(C)(C)NCC(O)c1ccc(O)c(CO)c1",  # salbutamol
+    "CN1CCC[C@H]1c1cccnc1",  # nicotine
+    "CC(=O)Oc1ccccc1C(=O)O",  # aspirin
+    "CC12CCC(CC1)C(C)(C)O2",  # eucalyptol
+    "COc1cc2c(cc1OC)C(=O)C(CC2)Cc1ccc(OC)c(OC)c1",  # papaverine-like
+    "Clc1ccc2nccc(C(O)C3CC4CCN3CC4C=C)c2c1",  # chloroquine-family quinoline
+    "CC1=C(C(=O)Nc2ccccc2)c2ccccc2N1",  # indole amide
+    "O=C(O)c1ccccc1O",  # salicylic acid
+    "CCOC(=O)c1ccccc1N",  # benzocaine
+    "CC(C)NCC(O)COc1cccc2ccccc12",  # propranolol
     "Nc1ncnc2c1ncn2[C@@H]1O[C@H](CO)[C@@H](O)[C@H]1O",  # adenosine
     "CC1CC2C3CCC4=CC(=O)C=CC4(C)C3C(O)CC2(C)C1C(=O)CO",  # steroid
-    "CN1C(=O)N(C)c2ncn(C)c2C1=O",                    # caffeine
+    "CN1C(=O)N(C)c2ncn(C)c2C1=O",  # caffeine
     "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12.OP(=O)(O)O",  # chloroquine phosphate (salt)
-    "CC(=O)Oc1ccccc1C(=O)[O-].[Na+]",                # aspirin sodium (salt)
-    "N[C@@H](Cc1ccc(O)cc1)C(=O)O",                   # tyrosine
-    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",             # chloroquine again (duplicate)
-    "O=C1CC2(C)C(CCC3C2CCC2(C)C3CCC2=O)C1",          # fused ring
-    "this-is-not-a-molecule",                        # must fail cleanly
+    "CC(=O)Oc1ccccc1C(=O)[O-].[Na+]",  # aspirin sodium (salt)
+    "N[C@@H](Cc1ccc(O)cc1)C(=O)O",  # tyrosine
+    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",  # chloroquine again (duplicate)
+    "O=C1CC2(C)C(CCC3C2CCC2(C)C3CCC2=O)C1",  # fused ring
+    "this-is-not-a-molecule",  # must fail cleanly
 ]
 
 PASSED: list[str] = []
@@ -73,7 +73,7 @@ def check(name: str) -> Callable:
             t0 = time.perf_counter()
             try:
                 result = fn(*args, **kwargs)
-            except Exception as exc:  # noqa: BLE001 - a smoke test catches everything
+            except Exception as exc:
                 FAILED.append((name, f"{type(exc).__name__}: {exc}"))
                 print(f"  FAIL  {name}: {type(exc).__name__}: {exc}")
                 log.debug("%s", traceback.format_exc())
@@ -110,7 +110,10 @@ def stage_contracts() -> None:
     ok = PredictionRequest(smiles="CCO", disease_key="malaria_pf", region_code="PAK")
     assert ok.smiles == "CCO"
 
-    for bad in ({"smiles": "", "disease_key": "x"}, {"smiles": "C", "disease_key": "x", "year": 1800}):
+    for bad in (
+        {"smiles": "", "disease_key": "x"},
+        {"smiles": "C", "disease_key": "x", "year": 1800},
+    ):
         try:
             PredictionRequest(**bad)  # type: ignore[arg-type]
         except ValidationError:
@@ -124,7 +127,7 @@ def stage_clean() -> pd.DataFrame:
     from dse.ingest.clean import clean_bioactivity
 
     rng = np.random.default_rng(0)
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     raw = pd.DataFrame(
         {
             "source": "chembl",
@@ -309,7 +312,7 @@ def main() -> int:
     parser.add_argument("--network", action="store_true", help="also exercise live APIs")
     args = parser.parse_args()
 
-    print(f"\nSmoke test — {datetime.now(UTC).isoformat(timespec='seconds')}\n")
+    print(f"\nSmoke test — {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n")
     t0 = time.perf_counter()
 
     stage_imports()

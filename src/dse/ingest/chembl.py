@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any, Final
 
 import pandas as pd
@@ -86,7 +86,7 @@ class FilterNotAppliedError(ChemblError):
     """
 
 
-class _RetryableHTTP(Exception):
+class _RetryableHTTPError(Exception):
     """Internal marker for a response worth retrying."""
 
 
@@ -97,7 +97,9 @@ def _session() -> requests.Session:
 
 
 @retry(
-    retry=retry_if_exception_type((_RetryableHTTP, requests.Timeout, requests.ConnectionError)),
+    retry=retry_if_exception_type(
+        (_RetryableHTTPError, requests.Timeout, requests.ConnectionError)
+    ),
     wait=wait_exponential(multiplier=1.5, min=2, max=60),
     stop=stop_after_attempt(6),
     reraise=True,
@@ -109,7 +111,7 @@ def _get(session: requests.Session, url: str, params: dict[str, Any] | None = No
         retry_after = response.headers.get("Retry-After")
         if retry_after and retry_after.isdigit():
             time.sleep(min(int(retry_after), 60))
-        raise _RetryableHTTP(f"{response.status_code} from {response.url}")
+        raise _RetryableHTTPError(f"{response.status_code} from {response.url}")
     if not response.ok:
         raise ChemblError(f"ChEMBL returned {response.status_code} for {response.url}")
     try:
@@ -148,7 +150,9 @@ def iter_activities(
 
     owns_session = session is None
     session = session or _session()
-    params: dict[str, Any] = {
+    # Set to None after the first request: every later page carries its own query
+    # string inside page_meta.next, and re-sending params would double-apply them.
+    params: dict[str, Any] | None = {
         "target_organism": target_organism,
         "standard_type__in": ",".join(standard_types),
         "pchembl_value__isnull": "false",
@@ -161,7 +165,7 @@ def iter_activities(
     try:
         while url:
             payload = _get(session, url, params=params)
-            params = None  # subsequent pages carry their own query string
+            params = None
             records = payload.get("activities", [])
             if not records:
                 return
@@ -169,7 +173,7 @@ def iter_activities(
                 yield record
                 yielded += 1
                 if max_records is not None and yielded >= max_records:
-                    logger.info("Stopped at max_records=%d for %s", max_records, assay_organism)
+                    logger.info("Stopped at max_records=%d for %s", max_records, target_organism)
                     return
             next_path = (payload.get("page_meta") or {}).get("next")
             url = f"https://www.ebi.ac.uk{next_path}" if next_path else ""
@@ -203,10 +207,7 @@ def assert_filter_applied(frame: pd.DataFrame, *, target_organism: str) -> None:
     ratio = matching / len(observed)
     if ratio < FILTER_MATCH_THRESHOLD:
         contaminants = (
-            observed[observed.str.strip().str.casefold() != wanted]
-            .value_counts()
-            .head(5)
-            .to_dict()
+            observed[observed.str.strip().str.casefold() != wanted].value_counts().head(5).to_dict()
         )
         raise FilterNotAppliedError(
             f"ChEMBL ignored the organism filter: only {ratio:.1%} of {len(observed)} "
@@ -276,7 +277,7 @@ def fetch_bioactivity(
     The organism filter is verified against the returned data unless ``verify_filter``
     is switched off, which only the unit tests do.
     """
-    retrieved_at = datetime.now(UTC)
+    retrieved_at = datetime.now(timezone.utc)
     rows = [
         _normalise_record(rec, retrieved_at)
         for rec in iter_activities(
@@ -304,7 +305,7 @@ def fetch_bioactivity(
         before,
         len(frame),
     )
-    return RawBioactivitySchema.validate(frame.reset_index(drop=True))  # type: ignore[return-value]
+    return RawBioactivitySchema.validate(frame.reset_index(drop=True))
 
 
 def fetch_many_organisms(
@@ -339,7 +340,7 @@ def fetch_many_organisms(
         return empty_raw_frame()
     combined = pd.concat(non_empty, ignore_index=True)
     combined = combined.drop_duplicates(subset=["source", "source_record_id"], keep="first")
-    return RawBioactivitySchema.validate(combined.reset_index(drop=True))  # type: ignore[return-value]
+    return RawBioactivitySchema.validate(combined.reset_index(drop=True))
 
 
 __all__ = [

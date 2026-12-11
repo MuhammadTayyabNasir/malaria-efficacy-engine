@@ -32,16 +32,25 @@ scored with another silently produces garbage.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 if TYPE_CHECKING:  # pragma: no cover
     from rdkit.Chem import Mol
 
 logger = logging.getLogger(__name__)
+
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+
 
 FeatureKind = Literal["descriptors", "morgan", "maccs"]
 
@@ -129,7 +138,7 @@ def compute_descriptors(mol: Mol, names: list[str]) -> FloatArray:
             continue
         try:
             value = float(func(mol))
-        except Exception:  # noqa: BLE001 - RDKit descriptors raise broadly
+        except Exception:
             out[i] = np.nan
             continue
         out[i] = value if np.isfinite(value) else np.nan
@@ -203,9 +212,7 @@ def featurise_smiles(
         for i, mol in enumerate(iterator):
             fp = generator.GetFingerprint(mol)
             DataStructs.ConvertToNumpyArray(fp, matrix[i])
-        blocks.append(
-            pd.DataFrame(matrix, columns=[f"fp_{i}" for i in range(config.morgan_bits)])
-        )
+        blocks.append(pd.DataFrame(matrix, columns=[f"fp_{i}" for i in range(config.morgan_bits)]))
         density = float(matrix.mean())
         logger.info("Morgan: %d bits, mean density %.4f", config.morgan_bits, density)
 
@@ -224,14 +231,19 @@ def featurise_smiles(
     return features, valid_mask
 
 
-def _maybe_progress(items: list, enabled: bool, label: str):  # type: ignore[no-untyped-def]
+def _maybe_progress(items: list[Mol], enabled: bool, label: str) -> Iterable[Mol]:
+    """Wrap an iterable in a tqdm bar when asked, and degrade silently when it is absent.
+
+    tqdm is untyped, so the wrapper is re-cast; it is a pass-through iterator and the
+    element type is unchanged by construction.
+    """
     if not enabled:
         return items
     try:
         from tqdm import tqdm
-    except ImportError:  # pragma: no cover
+    except ImportError:  # pragma: no cover - tqdm is a hard dependency, guarded anyway
         return items
-    return tqdm(items, desc=label, unit="mol")
+    return cast("Iterable[Mol]", tqdm(items, desc=label, unit="mol"))
 
 
 def murcko_scaffold(smiles: str, *, generic: bool = False) -> str | None:
@@ -258,8 +270,8 @@ def murcko_scaffold(smiles: str, *, generic: bool = False) -> str | None:
         scaffold = MurckoScaffold.GetScaffoldForMol(mol)
         if generic:
             scaffold = MurckoScaffold.MakeScaffoldGeneric(scaffold)
-        return Chem.MolToSmiles(scaffold, canonical=True)
-    except Exception:  # noqa: BLE001
+        return str(Chem.MolToSmiles(scaffold, canonical=True))
+    except Exception:
         return None
 
 
