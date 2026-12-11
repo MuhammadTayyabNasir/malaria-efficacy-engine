@@ -58,6 +58,28 @@ PROB_MAX: float = 1.0
 
 #: Longest SMILES we will parse.  Guards against adversarial input to RDKit.
 SMILES_MAX_LEN: int = 1000
+"""Length cap for a *curated* structure: the clean table and user prediction requests.
+
+Bounds the work an untrusted caller can ask for, and 1000 characters is already far
+beyond any small molecule.
+"""
+
+RAW_SMILES_MAX_LEN: int = 4000
+"""Length cap at ingestion, deliberately much looser than :data:`SMILES_MAX_LEN`.
+
+Ingestion's job is to land the source faithfully; judgement belongs in cleaning, where
+it can be counted.  Enforcing the curated 1000-character limit here made a 0.002% edge
+case fatal to 100% of the pull: real ChEMBL holds a handful of glycoconjugates up to
+1038 characters, and ``RawBioactivitySchema.validate`` rejected the entire 81,281-row
+frame over two of them.  The phase-1 reconnaissance never hit this because it issued
+its own HTTP requests and skipped the contract, so the library's own fetch path had
+never been run against the full dataset.
+
+These structures are not kept: they are far above ``MW_MAX`` and are dropped by rule C5
+with a counter attached.  That is the difference between a validation error and a
+documented cleaning decision.  The remaining bound exists only to catch genuinely
+corrupt input, not to express chemistry.
+"""
 
 #: Earliest epidemiological reporting year we trust.
 EPI_YEAR_MIN: int = 2000
@@ -136,7 +158,7 @@ class RawBioactivitySchema(pa.DataFrameModel):
     source: Series[str] = pa.Field(isin=["chembl", "pubchem", "manual"])
     source_record_id: Series[str] = pa.Field(nullable=False)
     molecule_id: Series[str] = pa.Field(nullable=False)
-    smiles: Series[str] = pa.Field(nullable=True, str_length={"max_value": SMILES_MAX_LEN})
+    smiles: Series[str] = pa.Field(nullable=True, str_length={"max_value": RAW_SMILES_MAX_LEN})
     target_organism: Series[str] = pa.Field(nullable=True)
     assay_id: Series[str] = pa.Field(nullable=True)
     standard_type: Series[str] = pa.Field(nullable=True)
@@ -526,6 +548,7 @@ __all__ = [
     "PREVALENCE_MIN",
     "PROB_MAX",
     "PROB_MIN",
+    "RAW_SMILES_MAX_LEN",
     "RESISTANCE_MAX",
     "RESISTANCE_MIN",
     "SMILES_MAX_LEN",

@@ -373,7 +373,7 @@ def test_report_accounts_for_every_input_row() -> None:
         + report.dropped_censored_relation
         + report.discarded_conflicting_duplicates
     )
-    assert (
-        accounted == report.rows_in
-    ), f"{report.rows_in} rows in but {accounted} accounted for: {report.model_dump()}"
+    assert accounted == report.rows_in, (
+        f"{report.rows_in} rows in but {accounted} accounted for: {report.model_dump()}"
+    )
     assert len(clean) == 2

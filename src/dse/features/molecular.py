@@ -260,18 +260,66 @@ def murcko_scaffold(smiles: str, *, generic: bool = False) -> str | None:
     """
     _require_rdkit()
     from rdkit import Chem, RDLogger
-    from rdkit.Chem.Scaffolds import MurckoScaffold
 
     RDLogger.DisableLog("rdApp.*")
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         return None
-    try:
-        scaffold = MurckoScaffold.GetScaffoldForMol(mol)
+    return murcko_scaffold_for_mol(mol, generic=generic)
+
+
+def murcko_scaffold_for_mol(mol: Mol, *, generic: bool = False) -> str | None:
+    """Scaffold of an already-parsed molecule, tolerating stale ring info.
+
+    Use this when the molecule came out of a standardisation step rather than straight
+    from a SMILES string.
+
+    .. warning::
+
+       ``rdMolStandardize.FragmentParent`` and ``Uncharger`` modify a molecule in place
+       and leave RDKit's ring information and implicit valences stale.
+       ``GetScaffoldForMol`` needs both, and raises a bare ``RuntimeError``
+       ("Pre-condition Violation") when they are missing.
+
+       This cost the phase-1 analysis **13,167 of 81,387 rows, 16% of the dataset**.
+       The reconnaissance kernel computed the scaffold inside the same ``try`` as the
+       standardisation, so every scaffold failure discarded a perfectly valid molecule
+       and was counted under ``dropped_unparseable_smiles``.  The molecules were fine;
+       the pipeline was wrong.  Worse, the loss was not random: the failures are
+       concentrated in charged species and salts, so the surviving dataset was
+       systematically depleted of them.
+
+       Re-parsing through canonical SMILES rebuilds what was invalidated, and repaired
+       100% of the observed failures.  Measured, not assumed -- see
+       ``docs/FINDINGS_PHASE1.md``.
+    """
+    _require_rdkit()
+    from rdkit import Chem, RDLogger
+    from rdkit.Chem.Scaffolds import MurckoScaffold
+
+    RDLogger.DisableLog("rdApp.*")
+
+    def finish(scaffold_mol: Mol) -> str:
         if generic:
-            scaffold = MurckoScaffold.MakeScaffoldGeneric(scaffold)
-        return str(Chem.MolToSmiles(scaffold, canonical=True))
+            scaffold_mol = MurckoScaffold.MakeScaffoldGeneric(scaffold_mol)
+        return str(Chem.MolToSmiles(scaffold_mol, canonical=True))
+
+    try:
+        return finish(MurckoScaffold.GetScaffoldForMol(mol))
     except Exception:
+        logger.debug("scaffold failed on first attempt; retrying via canonical SMILES")
+
+    # Round-trip to rebuild ring info and implicit valences, then retry once.
+    try:
+        reparsed = Chem.MolFromSmiles(Chem.MolToSmiles(mol))
+    except Exception:
+        return None
+    if reparsed is None:
+        return None
+    try:
+        return finish(MurckoScaffold.GetScaffoldForMol(reparsed))
+    except Exception:
+        logger.debug("scaffold genuinely unavailable for this structure")
         return None
 
 
@@ -310,5 +358,6 @@ __all__ = [
     "descriptor_names",
     "featurise_smiles",
     "murcko_scaffold",
+    "murcko_scaffold_for_mol",
     "tanimoto_matrix",
 ]
