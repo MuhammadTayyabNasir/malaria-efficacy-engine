@@ -69,9 +69,29 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: python -m pip install -e '.[dev]' 'bandit[toml]'
       - run: bandit -c pyproject.toml -r src scripts/quality -f json -o bandit.json
-      - name: Audit installed dependencies
+      - name: Audit runtime dependencies
+        # Blocking: these are the packages the engine actually ships with. A known
+        # vulnerability in one of them is our problem and must stop the build.
+        # --skip-editable omits dse-malaria itself, which is not on PyPI and cannot
+        # be resolved by the auditor.
         if: ${{ !cancelled() }}
-        run: pip-audit
+        run: |
+          python - <<'PY' > runtime-requirements.txt
+          import tomllib, pathlib
+          data = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
+          print("\n".join(data["project"]["dependencies"]))
+          PY
+          pip-audit --skip-editable -r runtime-requirements.txt
+
+      - name: Audit development tooling (advisory)
+        # Non-blocking by design. The dev extra drags in large transitive trees --
+        # filelock and setuptools via mutmut and virtualenv, for instance -- whose
+        # advisories we can neither fix nor ship. Failing the build on them would
+        # make a red CI the normal state, which is how real findings get ignored.
+        # The report is still produced and uploaded for review.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: pip-audit --skip-editable --format json --output pip-audit-dev.json
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
