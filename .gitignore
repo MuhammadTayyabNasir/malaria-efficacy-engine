@@ -56,3 +56,9 @@ desktop.ini
 .idea/
 .vscode/
 *.swp
+
+# Phase-1 reconnaissance aggregates are small and are the evidence base for the
+# report, so they are tracked deliberately. Raw tables are not.
+!artifacts/phase1/
+!artifacts/phase1/*.json
+!artifacts/phase1/*.csv
