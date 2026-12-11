@@ -204,3 +204,20 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@v7
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+
+      # Without this the job reports a green tick having analysed nothing,
+      # because every step above is gated on the token.  A pass that means
+      # "did not run" is worse than a visible skip: it decays unnoticed.
+      - name: Announce that Sonar did not run
+        if: ${{ env.SONAR_TOKEN == '' }}
+        run: |
+          echo "::notice title=Sonar skipped::SONAR_TOKEN is not set, so no \
+          static analysis ran. This job passes so that forks and \
+          secret-less pull requests are not blocked; it is not evidence of \
+          a clean Sonar report. Set the SONAR_TOKEN secret to enable it."
+          {
+            echo "### Sonar did not run"
+            echo
+            echo "\`SONAR_TOKEN\` is unset. This job is a no-op and its"
+            echo "green status says nothing about code quality."
+          } >> "$GITHUB_STEP_SUMMARY"
