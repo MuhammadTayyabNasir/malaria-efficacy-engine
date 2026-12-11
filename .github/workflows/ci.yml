@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12"]
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12"]
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -77,11 +77,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python - <<'PY' > runtime-requirements.txt
-          import pathlib
-          try:                      # tomllib is 3.11+; the matrix includes 3.10
-              import tomllib
-          except ModuleNotFoundError:
-              import tomli as tomllib
+          import pathlib, tomllib
           data = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
           print("\n".join(data["project"]["dependencies"]))
           PY
@@ -110,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12"]
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -152,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12"]
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v6
         with:

@@ -182,3 +182,25 @@ Two things follow:
 
 Every number above is reproducible from the committed kernel and the published
 snapshot.
+
+---
+
+## Appendix — deviation from the proposal: Python 3.11 minimum
+
+The proposal (Table 4.7) specifies "Python 3.10 or newer". The project now requires
+**3.11**, on security grounds.
+
+RDKit pulls in Pillow. The newest Pillow that installs on Python 3.10 is **12.3.0**,
+which carries **42 known CVEs**. They are fixed in Pillow **13.0.0**, which declares
+`requires-python >= 3.11` and publishes **no cp310 wheels at all**.
+
+Supporting Python 3.10 therefore means shipping 42 unpatched vulnerabilities
+permanently, with no upgrade path. For a tool in a health domain that is not an
+acceptable trade for one minor version of compatibility, so 3.10 was dropped from both
+the metadata and the CI matrix, and `pillow>=13.0.0` is now pinned explicitly as a
+security floor.
+
+Found by the blocking runtime-dependency audit, which is exactly the job it exists to
+do. Two Python 3.10 portability bugs (`datetime.UTC` and `tomllib`, both 3.11+) had
+already been caught by the matrix before this; raising the floor removes that whole
+class of problem as well.

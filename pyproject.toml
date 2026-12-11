@@ -7,7 +7,7 @@ name = "dse-malaria"
 version = "0.1.0"
 description = "Generic data-science engine for compound-disease efficacy prediction, instantiated for malaria."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
     { name = "Muhammad Daniyal Hammad" },
@@ -30,6 +30,9 @@ dependencies = [
     "pandera>=0.22,<0.26",
     "pyyaml>=6.0",
     "pyarrow>=16.0",
+    # Transitive via RDKit, pinned explicitly because it is a security floor, not a
+    # feature requirement: Pillow 12.3.0 carries 42 known CVEs, fixed in 13.0.0.
+    "pillow>=13.0.0",
     "requests>=2.32",
     "tenacity>=9.0",
     "joblib>=1.4",
@@ -65,7 +68,6 @@ dev = [
     "types-PyYAML",
     "types-requests",
     # tomllib is 3.11+; the CI matrix includes 3.10, where the audit step needs this.
-    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.scripts]
@@ -124,7 +126,7 @@ exclude_lines = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
@@ -154,10 +156,10 @@ ignore = [
 
 [tool.black]
 line-length = 100
-target-version = ["py310"]
+target-version = ["py311"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 warn_unused_ignores = true
 disallow_untyped_defs = true
