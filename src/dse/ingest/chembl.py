@@ -127,6 +127,7 @@ def iter_activities(
     page_size: int = DEFAULT_PAGE_SIZE,
     max_records: int | None = None,
     session: requests.Session | None = None,
+    require_pchembl: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Yield raw ChEMBL activity records for one organism.
 
@@ -142,6 +143,20 @@ def iter_activities(
     max_records:
         Stop after this many records.  Present so tests and smoke runs can take a
         small, deterministic slice without hammering EBI.
+    require_pchembl:
+        When true, ask ChEMBL only for records that already carry a ``pchembl_value``.
+
+        **This defaults to false, and the default changed in phase 2.**  Requiring a
+        pChEMBL value looks like a harmless quality filter and is in fact the single
+        largest source of bias in this dataset: ChEMBL computes ``pchembl_value`` only
+        for exact measurements, so the filter silently removes every censored result
+        ("IC50 > 10 uM"), and censored results are overwhelmingly the *inactive*
+        compounds.  Phase 1 ran with this filter on and measured a dataset that was
+        65% active, with ``standard_relation`` 100% ``=`` -- not because screening
+        finds that many hits, but because the filter had deleted the misses.
+
+        Leave it false and let :mod:`dse.ingest.censoring` recover the labels.  Set it
+        true only to reproduce the phase-1 pull for comparison.
     """
     if page_size < 1 or page_size > MAX_PAGE_SIZE:
         raise ValueError(f"page_size must be in [1, {MAX_PAGE_SIZE}], got {page_size}")
@@ -152,14 +167,16 @@ def iter_activities(
     session = session or _session()
     # Set to None after the first request: every later page carries its own query
     # string inside page_meta.next, and re-sending params would double-apply them.
-    params: dict[str, Any] | None = {
+    query: dict[str, Any] = {
         "target_organism": target_organism,
         "standard_type__in": ",".join(standard_types),
-        "pchembl_value__isnull": "false",
         "limit": page_size,
         "offset": 0,
         "format": "json",
     }
+    if require_pchembl:
+        query["pchembl_value__isnull"] = "false"
+    params: dict[str, Any] | None = query
     url = f"{CHEMBL_BASE}/activity.json"
     yielded = 0
     try:
@@ -267,6 +284,7 @@ def fetch_bioactivity(
     page_size: int = DEFAULT_PAGE_SIZE,
     session: requests.Session | None = None,
     verify_filter: bool = True,
+    require_pchembl: bool = False,
 ) -> pd.DataFrame:
     """Fetch activity records for an organism and return them under the raw contract.
 
@@ -286,6 +304,7 @@ def fetch_bioactivity(
             page_size=page_size,
             max_records=max_records,
             session=session,
+            require_pchembl=require_pchembl,
         )
     ]
     if not rows:

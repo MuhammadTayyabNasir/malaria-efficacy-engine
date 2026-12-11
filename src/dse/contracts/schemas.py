@@ -21,8 +21,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum, StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
+import pandas as pd
 import pandera.pandas as pa
 from pandera.typing import Series
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -68,6 +69,21 @@ class ActivityLabel(int, Enum):
 
     INACTIVE = 0
     ACTIVE = 1
+
+
+class LabelSource(StrEnum):
+    """Where a row's ``activity_label`` came from.
+
+    Kept on every row because the two kinds of label are not interchangeable.  A
+    ``MEASURED`` label has a point potency behind it and can be regressed on; a
+    ``CENSORED_BOUND`` label was derived from an inequality ("IC50 > 10 uM") and has
+    no point value, only a one-sided bound.  Any analysis that treats the second as
+    the first invents precision that no experiment produced, so the distinction has to
+    survive into the modelling table rather than being resolved away during cleaning.
+    """
+
+    MEASURED = "measured"
+    CENSORED_BOUND = "censored_bound"
 
 
 class SafetyLabel(int, Enum):
@@ -139,8 +155,15 @@ class RawBioactivitySchema(pa.DataFrameModel):
 class CleanBioactivitySchema(pa.DataFrameModel):
     """Stage 2 output: one row per (canonical molecule, organism), deduplicated.
 
-    Every field is non-null.  Rows that could not be made to satisfy this contract
-    were dropped, and the drop was counted in the :class:`CleaningReport`.
+    ``activity_label`` is always present.  ``pchembl_value`` is **not**, and that is
+    deliberate: a compound known only through "IC50 > 10 uM" has a label (inactive)
+    but no point potency.  Phase 1 showed that demanding a point potency here is what
+    deleted every inactive from the dataset and left it 65% active, so the contract
+    was widened rather than the data narrowed.
+
+    Consumers that need a number, such as a regression target, must filter on
+    ``label_source == LabelSource.MEASURED``; :func:`dse.ingest.clean.measured_only`
+    does this and is the supported way to ask for it.
     """
 
     molecule_id: Series[str] = pa.Field(nullable=False)
@@ -149,15 +172,42 @@ class CleanBioactivitySchema(pa.DataFrameModel):
     )
     inchikey: Series[str] = pa.Field(nullable=False, str_length={"min_value": 27, "max_value": 27})
     disease_key: Series[str] = pa.Field(nullable=False)
-    pchembl_value: Series[float] = pa.Field(ge=PCHEMBL_MIN, le=PCHEMBL_MAX, nullable=False)
+    pchembl_value: Series[float] = pa.Field(ge=PCHEMBL_MIN, le=PCHEMBL_MAX, nullable=True)
+    pchembl_bound: Series[float] = pa.Field(ge=PCHEMBL_MIN, le=PCHEMBL_MAX, nullable=True)
     n_measurements: Series[int] = pa.Field(ge=1, nullable=False)
-    pchembl_stdev: Series[float] = pa.Field(ge=0.0, nullable=False)
+    pchembl_stdev: Series[float] = pa.Field(ge=0.0, nullable=True)
     activity_label: Series[int] = pa.Field(isin=[0, 1], nullable=False)
+    label_source: Series[str] = pa.Field(
+        isin=[str(source) for source in LabelSource], nullable=False
+    )
+    is_censored: Series[bool] = pa.Field(nullable=False)
+    primary_assay_id: Series[str] = pa.Field(nullable=True)
+    n_assays: Series[int] = pa.Field(ge=1, nullable=False)
 
     class Config:
         strict = "filter"
         coerce = True
         unique = ["inchikey", "disease_key"]
+
+    @pa.dataframe_check(error="measured rows must carry a pchembl_value and censored rows must not")
+    def _potency_matches_label_source(cls, frame: pd.DataFrame) -> Series[bool]:  # noqa: N805
+        """Widening ``pchembl_value`` to nullable must not make it optional everywhere.
+
+        Exactly one of the two representations is valid per row.  Without this check a
+        measured row could silently lose its potency and still validate, which is the
+        failure mode the nullable column introduces.
+        """
+        measured = frame["label_source"] == str(LabelSource.MEASURED)
+        has_value = frame["pchembl_value"].notna()
+        has_bound = frame["pchembl_bound"].notna()
+        ok = (measured & has_value & ~has_bound) | (~measured & has_bound & ~has_value)
+        return cast("Series[bool]", ok)
+
+    @pa.dataframe_check(error="is_censored must agree with label_source")
+    def _censored_flag_agrees(cls, frame: pd.DataFrame) -> Series[bool]:  # noqa: N805
+        """Two spellings of one fact, kept in step so neither can drift."""
+        agrees = frame["is_censored"] == (frame["label_source"] == str(LabelSource.CENSORED_BOUND))
+        return cast("Series[bool]", agrees)
 
 
 class EpidemiologySchema(pa.DataFrameModel):
@@ -339,6 +389,23 @@ class CleaningReport(BaseModel):
     merged_duplicates: int = Field(default=0, ge=0)
     discarded_conflicting_duplicates: int = Field(default=0, ge=0)
 
+    # --- censored-record recovery (phase 2) -------------------------------------
+    # Phase 1's largest threat to external validity was that every censored record
+    # was discarded, which deleted most of the inactive class.  These counters make
+    # the recovery auditable: a reader can see how many bounds were usable, how many
+    # were merely indeterminate, and how many compounds exist *only* because of them.
+    censored_total: int = Field(default=0, ge=0)
+    censored_labelled_inactive: int = Field(default=0, ge=0)
+    censored_labelled_active: int = Field(default=0, ge=0)
+    censored_indeterminate: int = Field(default=0, ge=0)
+    censored_unconvertible_units: int = Field(default=0, ge=0)
+    censored_malformed: int = Field(default=0, ge=0)
+    censored_out_of_range: int = Field(default=0, ge=0)
+    censored_approximate: int = Field(default=0, ge=0)
+    molecules_from_censored_only: int = Field(default=0, ge=0)
+    censored_conflicting_with_measured: int = Field(default=0, ge=0)
+    censored_conflicting_bounds: int = Field(default=0, ge=0)
+
     @model_validator(mode="after")
     def _rows_balance(self) -> CleaningReport:
         if self.rows_out > self.rows_in:
@@ -470,6 +537,7 @@ __all__ = [
     "EvaluationResult",
     "FeatureAttribution",
     "JoinedDatasetSchema",
+    "LabelSource",
     "ModelCard",
     "PredictionRequest",
     "PredictionResponse",

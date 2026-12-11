@@ -188,6 +188,110 @@ def stage_split(cleaned: pd.DataFrame, scaffolds: list[str]):  # type: ignore[no
     return result
 
 
+@check("censored recovery: inactives survive")
+def stage_censored() -> None:
+    """Guard the phase-2 correction at the only level that matters: class balance.
+
+    The failure this catches is silent.  If the censoring logic regresses -- a flipped
+    inequality, a unit table that stops matching ChEMBL's spelling of micromolar --
+    nothing raises; the dataset simply loses its inactives again and every metric
+    downstream improves, which is exactly what makes it dangerous.  So the gate asserts
+    on the recovered balance, not on the absence of exceptions.
+    """
+    from dse.contracts.schemas import RawBioactivitySchema
+    from dse.ingest.clean import CensoredHandling, CleaningConfig, clean_bioactivity
+
+    now = datetime.now(UTC)
+    # Two measured actives and three compounds known only as "did not work".
+    smiles = [
+        "CC(=O)Nc1ccc(O)cc1",
+        "CN1C=NC2=C1C(=O)N(C)C(=O)N2C",
+        "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
+        "c1ccccc1C(=O)Nc1ccccc1",
+        "COc1ccc2cc(ccc2c1)C(C)C(=O)O",
+    ]
+    raw = pd.DataFrame(
+        {
+            "source": "chembl",
+            "source_record_id": [f"C{i}" for i in range(5)],
+            "molecule_id": [f"CHEMBL90{i}" for i in range(5)],
+            "smiles": smiles,
+            "target_organism": "Plasmodium falciparum",
+            "assay_id": ["A1", "A1", "A2", "A2", "A3"],
+            "standard_type": "IC50",
+            "standard_relation": ["=", "=", ">", ">", ">="],
+            "standard_value": [100.0, 50.0, 50_000.0, 100_000.0, 30_000.0],
+            "standard_units": "nM",
+            "pchembl_value": [7.0, 7.3, None, None, None],
+            "retrieved_at": now,
+        }
+    )
+    RawBioactivitySchema.validate(raw)
+
+    recovered, report = clean_bioactivity(raw, disease_key="malaria_pf")
+    dropped, _ = clean_bioactivity(
+        raw,
+        disease_key="malaria_pf",
+        config=CleaningConfig(censored_handling=CensoredHandling.DROP),
+    )
+
+    assert len(recovered) == 5, f"expected 5 molecules, got {len(recovered)}"
+    assert report.censored_labelled_inactive == 3, report.model_dump()
+    assert report.molecules_from_censored_only == 3
+    recovered_rate = float(recovered["activity_label"].mean())
+    dropped_rate = float(dropped["activity_label"].mean())
+    assert dropped_rate == 1.0, "the old policy should keep only the actives"
+    assert recovered_rate < dropped_rate, "recovery must reduce the positive rate"
+    # Every censored row carries a bound and no point value, and vice versa.
+    has_value = recovered["pchembl_value"].notna()
+    has_bound = recovered["pchembl_bound"].notna()
+    assert (has_value ^ has_bound).all(), "a row must carry a value or a bound, not both"
+    print(
+        f"        positive rate {dropped_rate:.2f} (drop) -> {recovered_rate:.2f} (recover); "
+        f"{report.censored_labelled_inactive} inactives restored"
+    )
+
+
+@check("assay-grouped split: no provenance leak")
+def stage_grouped_split() -> None:
+    """Phase 1 measured an assay ICC of 0.57, so assay membership has to be controlled.
+
+    A scaffold split does not do it.  This checks the grouped split holds its invariant
+    and that the combined scaffold+assay grouping is at least as strict.
+    """
+    from dse.splits.grouped import (
+        assay_components,
+        group_overlap,
+        grouped_split,
+        scaffold_assay_split,
+    )
+
+    # 40 compounds, 10 assays, every compound in exactly one assay.
+    assays = [f"A{i // 4}" for i in range(40)]
+    scaffolds = [f"S{i // 2}" for i in range(40)]
+
+    components = assay_components(assays)
+    result = grouped_split(components, fractions=(0.6, 0.2, 0.2), seed=42)
+    folds = [result.train_idx.tolist(), result.valid_idx.tolist(), result.test_idx.tolist()]
+    assert group_overlap(components.tolist(), folds) == 0, "assay leaked across folds"
+    assert sum(result.sizes) == len(assays)
+
+    # No assay may appear on two sides of the boundary.
+    assay_sets = [{assays[i] for i in fold} for fold in folds]
+    for i, left in enumerate(assay_sets):
+        for right in assay_sets[i + 1 :]:
+            assert not (left & right), f"assays {left & right} span folds"
+
+    combined = scaffold_assay_split(scaffolds, assays, fractions=(0.6, 0.2, 0.2), seed=42)
+    assert combined.group_overlap == 0
+    assert combined.n_groups <= result.n_groups, "combined grouping must not be finer"
+    print(
+        f"        assay groups={result.n_groups} sizes={result.sizes} overlap=0; "
+        f"combined groups={combined.n_groups}, largest "
+        f"{100 * combined.largest_group_fraction:.0f}% of data"
+    )
+
+
 @check("statistics: DeLong and corrections")
 def stage_statistics() -> None:
     from dse.evaluation.statistics import (
@@ -324,6 +428,8 @@ def main() -> int:
             _, scaffolds = featurised
             stage_split(cleaned, scaffolds)
         stage_provenance(cleaned)
+    stage_censored()
+    stage_grouped_split()
     stage_statistics()
     stage_epidemiology()
     if args.network:

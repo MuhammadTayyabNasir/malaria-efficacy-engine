@@ -49,7 +49,17 @@ IntArray = npt.NDArray[np.int64]
 BoolArray = npt.NDArray[np.bool_]
 
 
-SplitStrategy = Literal["scaffold", "balanced_scaffold", "stratified_scaffold", "random"]
+SplitStrategy = Literal[
+    "scaffold",
+    "balanced_scaffold",
+    "stratified_scaffold",
+    "random",
+    # Phase 2, implemented in dse.splits.grouped.  A scaffold split does not control
+    # for assay provenance, and phase 1 measured an assay ICC of 0.57, so these exist
+    # to separate chemistry generalisation from laboratory generalisation.
+    "assay_group",
+    "scaffold_assay_group",
+]
 
 DEFAULT_FRACTIONS: Final[tuple[float, float, float]] = (0.8, 0.1, 0.1)
 FRACTION_TOLERANCE: Final[float] = 1e-6
@@ -71,6 +81,24 @@ class SplitResult:
     seed: int | None
     n_scaffolds: int
     scaffold_overlap: int
+
+    # --- grouped-split diagnostics (phase 2) ------------------------------------
+    # Defaulted so every existing caller is unaffected.  A scaffold split leaves
+    # these at zero; a grouped split fills them in, and they are the numbers that
+    # say whether the grouping was feasible at all.
+    n_groups: int = 0
+    """Number of atomic, unsplittable groups the partition was built from."""
+
+    group_overlap: int = 0
+    """Groups straddling two folds.  Zero by construction; computed, not assumed."""
+
+    largest_group_fraction: float = 0.0
+    """Share of the dataset in the single largest group.
+
+    The binding constraint on a grouped split.  If one connected component holds, say,
+    60% of the data, then no 80/10/10 partition respecting it exists and the split is
+    infeasible -- which is a finding about the data, not a bug.
+    """
 
     def __post_init__(self) -> None:
         sizes = [len(self.train_idx), len(self.valid_idx), len(self.test_idx)]

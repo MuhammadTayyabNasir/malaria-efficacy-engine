@@ -110,12 +110,18 @@ omit = ["*/__main__.py"]
 # figure and is raised whenever coverage rises, never lowered to make a build pass.
 #
 #   2026-12-11  41.6% -> 72.1%  integration suite added (tests/integration)
-#   floor set to 70
+#   2026-12-12  72.1% -> 78.4%  phase-2 censoring + grouped splits (98% / 97% each)
+#   floor set to 75
+#
+# Outstanding gap: dse/ingest/chembl.py sits at 21% because every function that
+# matters talks to the network.  It needs a mocked-transport suite, not a looser
+# floor -- the organism-filter guard in particular is the one piece of this project
+# whose failure would be invisible, so it should not be the least tested.
 #
 # The target remains 85% (NFR / docs/TEST_STRATEGY.md). The outstanding gap is
 # dse/ingest/chembl.py at 0%: it is pure network code and needs a mocked-transport
 # unit suite, which is the next piece of test work.
-fail_under = 70
+fail_under = 75
 show_missing = true
 exclude_lines = [
     "pragma: no cover",
