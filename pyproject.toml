@@ -25,7 +25,9 @@ dependencies = [
     "catboost>=1.2,<2",
     "rdkit>=2024.3.1",
     "pydantic>=2.8,<3",
-    "pandera>=0.20,<0.23",
+    # 0.22 is the floor: the `pandera.pandas` namespace this project imports does not
+    # exist before 0.21, and 0.20 silently resolves without it.
+    "pandera>=0.22,<0.26",
     "pyyaml>=6.0",
     "requests>=2.32",
     "tenacity>=9.0",
@@ -134,3 +136,8 @@ plugins = ["pydantic.mypy"]
 
 [tool.bandit]
 exclude_dirs = ["tests", "data", "artifacts"]
+# B404/B603/B607: dse.utils.provenance shells out to `git rev-parse HEAD` to stamp
+# artefacts with the commit that produced them. The argument vector is a fixed literal,
+# no shell is used, no user input reaches it, and failure is handled by returning None.
+# Reviewed and accepted rather than suppressed inline, so the decision is visible here.
+skips = ["B404", "B603", "B607"]

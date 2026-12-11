@@ -57,6 +57,7 @@ class Graph:
         self.globals: set[str] = set()
         self.captures: dict[Site, set[str]] = {}
         self.scopes: list[dict[str, str]] = []
+        self.error_target: int | None = None
         stop = self.node(set())
         targets = Targets(stop, stop, stop, stop)
         args = function.args
@@ -105,7 +106,9 @@ class Graph:
             ends = self.expression(expression, ends)
         return ends
 
-    def expression(self, expression: ast.AST | None, ends: Frontier) -> Frontier:
+    def expression(  # noqa: PLR0911, PLR0912
+        self, expression: ast.AST | None, ends: Frontier
+    ) -> Frontier:
         match expression:
             case None:
                 return ends
@@ -116,8 +119,8 @@ class Graph:
                     "define", name, expression.target, self.expression(value, ends), enclosing=True
                 )
             case ast.IfExp(test=test, body=yes, orelse=no):
-                branch = self.expression(test, ends)
-                return self.expression(yes, branch) | self.expression(no, branch)
+                when_true, when_false = self.condition(test, ends)
+                return self.expression(yes, when_true) | self.expression(no, when_false)
             case ast.BoolOp(values=values):
                 branch = self.expression(values[0], ends)
                 exits = set(branch)
@@ -141,7 +144,36 @@ class Graph:
                     ends = self.expressions([key, value], ends)
                 return ends
             case _:
-                return self.expressions(list(ast.iter_child_nodes(expression)), ends)
+                evaluated = self.expressions(list(ast.iter_child_nodes(expression)), ends)
+                if self.error_target is not None and isinstance(
+                    expression, (ast.Call, ast.Attribute, ast.Subscript, ast.BinOp, ast.UnaryOp)
+                ):
+                    self.connect(evaluated, self.error_target)
+                return evaluated
+
+    def condition(self, test: ast.expr, ends: Frontier) -> tuple[Frontier, Frontier]:
+        """Keep the bindings made by short-circuit tests on their corresponding edges."""
+        match test:
+            case ast.Constant(value=value):
+                return (ends, set()) if value else (set(), ends)
+            case ast.UnaryOp(op=ast.Not(), operand=operand):
+                when_true, when_false = self.condition(operand, ends)
+                return when_false, when_true
+            case ast.BoolOp(op=ast.And(), values=values):
+                falses: Frontier = set()
+                for operand in values:
+                    ends, failed = self.condition(operand, ends)
+                    falses.update(failed)
+                return ends, falses
+            case ast.BoolOp(op=ast.Or(), values=values):
+                truths: Frontier = set()
+                for operand in values:
+                    passed, ends = self.condition(operand, ends)
+                    truths.update(passed)
+                return truths, ends
+            case _:
+                evaluated = self.expression(test, ends)
+                return evaluated, evaluated
 
     def target(self, target: ast.expr, ends: Frontier, *, kind: Kind = "define") -> Frontier:
         match target:
@@ -179,8 +211,8 @@ class Graph:
             head = self.node(ready)
             active = self.target(generator.target, {head})
             for condition in generator.ifs:
-                active = self.expression(condition, active)
-                self.connect(active, head)
+                active, rejected = self.condition(condition, active)
+                self.connect(rejected, head)
             following = (
                 self.expressions(values, active)
                 if index == len(rest)
@@ -194,8 +226,11 @@ class Graph:
         return finished
 
     def block(self, statements: Sequence[ast.stmt], ends: Frontier, targets: Targets) -> Frontier:
+        previous_error_target = self.error_target
+        self.error_target = targets.error
         for statement in statements:
             ends = self.statement(statement, ends, targets)
+        self.error_target = previous_error_target
         return ends
 
     def statement(  # noqa: PLR0911, PLR0912, PLR0915
@@ -228,8 +263,8 @@ class Graph:
             case ast.Nonlocal(names=names):
                 self.external.update(names)
                 return ends
-            case ast.Import(names=names) | ast.ImportFrom(names=names):
-                for alias in names:
+            case ast.Import(names=aliases) | ast.ImportFrom(names=aliases):
+                for alias in aliases:
                     ends = self.access(
                         "define", alias.asname or alias.name.split(".")[0], alias, ends
                     )
@@ -237,12 +272,12 @@ class Graph:
             case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
                 return self.nested_definition(statement, ends)
             case ast.If(test=test, body=yes, orelse=no):
-                branch = self.expression(test, ends)
-                if isinstance(test, ast.Constant):
-                    yes_ends = self.block(yes, branch if test.value else set(), targets)
-                    no_ends = self.block(no, set() if test.value else branch, targets)
-                    return yes_ends | no_ends
-                return self.block(yes, branch, targets) | self.block(no, branch, targets)
+                when_true, when_false = self.condition(test, ends)
+                return self.block(yes, when_true, targets) | self.block(no, when_false, targets)
+            case ast.Assert(test=test, msg=message):
+                success, failure = self.condition(test, ends)
+                self.connect(self.expression(message, failure), targets.error)
+                return success
             case ast.For() | ast.AsyncFor() | ast.While():
                 return self.loop(statement, ends, targets)
             case ast.Break() | ast.Continue():
@@ -292,12 +327,7 @@ class Graph:
         after = self.node(set())
         if isinstance(statement, ast.While):
             head = self.node(ends)
-            condition = self.expression(statement.test, {head})
-            if isinstance(statement.test, ast.Constant):
-                entry = condition if statement.test.value else set()
-                exhausted = set() if statement.test.value else condition
-            else:
-                entry = exhausted = condition
+            entry, exhausted = self.condition(statement.test, {head})
         else:
             head = self.node(self.expression(statement.iter, ends))
             entry = self.target(statement.target, {head})
@@ -326,11 +356,7 @@ class Graph:
         )
         dispatch = self.node(set())
         protected = Targets(abrupt.stop, dispatch, abrupt.leave_loop, abrupt.repeat_loop)
-        start = self.node(ends)
-        first = len(self.nodes)
-        successful = self.block(body, {start}, protected)
-        # An operation in a protected region may throw before its next binding.
-        self.connect({start, *range(first, len(self.nodes))}, dispatch)
+        successful = self.block(body, ends, protected)
         self.connect(self.block(otherwise, successful, abrupt), normal)
         self.connect({dispatch}, abrupt.error)
         for handler in handlers:

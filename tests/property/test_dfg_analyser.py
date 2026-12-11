@@ -55,6 +55,18 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "quality" / "dfg_cove
         """, [], [("last", 4)], 1.0),
         ("""
         def f(flag):
+            if flag and (number := 3):
+                return number
+            return 0
+        """, [], [], 1.0),
+        ("""
+        def f(flag):
+            if flag or (number := 3):
+                return number
+            return 0
+        """, [], [("number", 3)], 1.0),
+        ("""
+        def f(flag):
             result = 1
             result = 2
             _ = 3
@@ -90,14 +102,20 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "quality" / "dfg_cove
     ],
 )
 def test_exact_dfg_findings(
-    source: str, dead: list[tuple[str, int]], undefined: list[tuple[str, int]],
-    expected_coverage: float, tmp_path: Path,
+    source: str,
+    dead: list[tuple[str, int]],
+    undefined: list[tuple[str, int]],
+    expected_coverage: float,
+    tmp_path: Path,
 ) -> None:
     """Exercise the same CLI and machine-readable evidence used by CI."""
     (tmp_path / "fixture.py").write_text(dedent(source).lstrip("\n"), encoding="utf-8")
     process = subprocess.run(
-        [sys.executable, str(SCRIPT), str(tmp_path)], check=False,
-        capture_output=True, text=True, encoding="utf-8",
+        [sys.executable, str(SCRIPT), str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONIOENCODING": "utf-8", "COLUMNS": "160"},
     )
     assert process.returncode == int(bool(dead or undefined)), process.stderr

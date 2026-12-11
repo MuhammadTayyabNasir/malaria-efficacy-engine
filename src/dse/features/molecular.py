@@ -111,7 +111,7 @@ def descriptor_names(excluded: frozenset[str] = EXCLUDED_DESCRIPTORS) -> list[st
     return sorted(name for name, _ in Descriptors._descList if name not in excluded)
 
 
-def compute_descriptors(mol: Mol, names: list[str]) -> np.ndarray:
+def compute_descriptors(mol: Mol, names: list[str]) -> FloatArray:
     """Compute named descriptors for one molecule.
 
     A descriptor that raises or returns a non-finite value yields NaN rather than
@@ -153,7 +153,7 @@ def featurise_smiles(
     config: FeaturiserConfig | None = None,
     *,
     progress: bool = False,
-) -> tuple[pd.DataFrame, np.ndarray]:
+) -> tuple[pd.DataFrame, BoolArray]:
     """Featurise a list of SMILES.
 
     Returns
@@ -263,7 +263,7 @@ def murcko_scaffold(smiles: str, *, generic: bool = False) -> str | None:
         return None
 
 
-def tanimoto_matrix(fingerprints: np.ndarray, reference: np.ndarray) -> np.ndarray:
+def tanimoto_matrix(fingerprints: FloatArray, reference: FloatArray) -> FloatArray:
     """Pairwise Tanimoto similarity between two binary fingerprint matrices.
 
     Computed as ``|A & B| / (|A| + |B| - |A & B|)`` with a dense dot product, which is

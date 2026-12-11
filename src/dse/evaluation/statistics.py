@@ -83,7 +83,7 @@ class ComparisonResult:
 # --------------------------------------------------------------------------------------
 
 
-def _midrank(x: np.ndarray) -> np.ndarray:
+def _midrank(x: FloatArray) -> FloatArray:
     """Rank with ties resolved to their midpoint.
 
     Ties are not a corner case here: fingerprint-based models produce many exactly
@@ -106,8 +106,8 @@ def _midrank(x: np.ndarray) -> np.ndarray:
 
 
 def _structural_components(
-    predictions: np.ndarray, n_pos: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    predictions: FloatArray, n_pos: int
+) -> tuple[FloatArray, FloatArray, FloatArray]:
     """Compute DeLong's V10/V01 structural components for a stack of predictors.
 
     ``predictions`` has shape ``(n_models, n_samples)`` with the positive-class samples
@@ -131,7 +131,7 @@ def _structural_components(
     return aucs, v10, v01
 
 
-def _order_by_label(y_true: np.ndarray, *scores: np.ndarray) -> tuple[np.ndarray, int]:
+def _order_by_label(y_true: FloatArray, *scores: FloatArray) -> tuple[FloatArray, int]:
     """Stack scores with positives first, as DeLong's formulation requires."""
     y_true = np.asarray(y_true).ravel()
     unique = np.unique(y_true)
@@ -144,7 +144,7 @@ def _order_by_label(y_true: np.ndarray, *scores: np.ndarray) -> tuple[np.ndarray
     return stacked, n_pos
 
 
-def delong_roc_variance(y_true: np.ndarray, y_score: np.ndarray) -> tuple[float, float]:
+def delong_roc_variance(y_true: FloatArray, y_score: FloatArray) -> tuple[float, float]:
     """Return ``(auc, variance)`` for a single ROC curve by DeLong's method.
 
     The variance is the proper one for a *single* sample: it accounts for the fact that
@@ -158,9 +158,9 @@ def delong_roc_variance(y_true: np.ndarray, y_score: np.ndarray) -> tuple[float,
 
 
 def delong_roc_test(
-    y_true: np.ndarray,
-    y_score_a: np.ndarray,
-    y_score_b: np.ndarray,
+    y_true: FloatArray,
+    y_score_a: FloatArray,
+    y_score_b: FloatArray,
     *,
     name_a: str = "A",
     name_b: str = "B",
@@ -225,9 +225,9 @@ def delong_roc_test(
 
 
 def bootstrap_metric_ci(
-    y_true: np.ndarray,
-    y_score: np.ndarray,
-    metric: Callable[[np.ndarray, np.ndarray], float],
+    y_true: FloatArray,
+    y_score: FloatArray,
+    metric: Callable[[FloatArray, FloatArray], float],
     *,
     n_rounds: int = DEFAULT_BOOTSTRAP_ROUNDS,
     alpha: float = DEFAULT_ALPHA,
@@ -292,8 +292,8 @@ def bootstrap_metric_ci(
 
 
 def corrected_resampled_ttest(
-    scores_a: np.ndarray,
-    scores_b: np.ndarray,
+    scores_a: FloatArray,
+    scores_b: FloatArray,
     *,
     n_train: int,
     n_test: int,
@@ -357,8 +357,8 @@ def corrected_resampled_ttest(
 
 
 def holm_bonferroni(
-    p_values: list[float] | np.ndarray, alpha: float = DEFAULT_ALPHA
-) -> tuple[np.ndarray, np.ndarray]:
+    p_values: list[float] | FloatArray, alpha: float = DEFAULT_ALPHA
+) -> tuple[BoolArray, FloatArray]:
     """Holm step-down correction.
 
     Returns ``(reject, adjusted_p)``.  Holm is used rather than plain Bonferroni

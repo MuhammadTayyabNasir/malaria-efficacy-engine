@@ -120,7 +120,9 @@ def test_request_normalisation_is_idempotent(
     assert PredictionRequest.model_validate(once.model_dump()) == once
 
 
-@pytest.mark.xfail(strict=True, raises=ValidationError, reason="Key length is checked before trimming")
+@pytest.mark.xfail(
+    strict=True, raises=ValidationError, reason="Key length is checked before trimming"
+)
 @pytest.mark.parametrize("field", ["disease_key", "region_code"])
 def test_short_trimmed_key_cannot_break_idempotence(field: str) -> None:
     """Any accepted request should remain valid when it crosses the same boundary again."""

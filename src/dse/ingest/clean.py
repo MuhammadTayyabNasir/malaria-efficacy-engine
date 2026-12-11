@@ -292,7 +292,7 @@ def class_balance(frame: pd.DataFrame, label_column: str = "activity_label") -> 
     return {"n": n, "positive_rate": rate, "imbalance_ratio": ratio}
 
 
-def pchembl_to_nanomolar(pchembl: float | np.ndarray) -> float | np.ndarray:
+def pchembl_to_nanomolar(pchembl: float | FloatArray) -> float | FloatArray:
     """Invert the pChEMBL transform back to nanomolar, for human-readable output."""
     return 10.0 ** (9.0 - np.asarray(pchembl, dtype=float))
 

@@ -57,11 +57,16 @@ On an eligible private GitHub repository, enable GitHub Code Security and set th
 - The strategy defines the production decision table, RDKit-backed metamorphic checks, dynamic all-uses measurement, mutation runs and full-pipeline evaluation. These require the relevant engine entry points, model artefacts or milestone fixtures.
 - Repository protection and reviewer assignment require repository administration. The SCM plan records the required settings and reviewer responsibilities.
 
+## Verification
+
+Python syntax was checked against the 3.10 grammar. Isolated execution verified the FSM structure, synthetic def-use answers and PR title rule. The workflow and issue-template YAML parsed. The workspace could not start the project's Python launcher or install a replacement through `uv`, so the full pytest suite, coverage gate and linters still need a runnable environment.
+
 ## Requests to the engine track
 
 - Align Pandera's declared dependency and import in `pyproject.toml` and `src/dse/contracts/schemas.py`. The declared range is below 0.23, and the imported `pandera.pandas` module was introduced in 0.24. This prevents fresh-install collection wherever contracts are imported. [Pandera 0.24 documentation](https://pandera.readthedocs.io/en/v0.24.0/)
 - Move RDKit into an optional chemistry extra. CI currently installs the declared package and removes RDKit from its test environment before `pytest -q`. Keep chemistry imports lazy so the test and contract paths remain importable in that environment.
 - Replace Python 3.11-only `datetime.UTC` in `dse.utils.provenance` and any other core modules with a Python 3.10-compatible equivalent.
+- Review the initial DFG findings for unused `cls` parameters in three Pydantic validators and probe-only RDKit imports in the chemistry modules. The configured dead-store gate treats those as local definitions. Use an explicit discard binding where the protocol permits it, or propose a narrower policy for framework parameters with a rationale.
 - Validate request key lengths after trimming. Currently `" X "` becomes `"X"` and fails on a second validation. Empty and one-character normalised keys should be handled consistently. Update the recorded partitions and remove the strict expected-failure markers when fixed.
 - Confirm the policy for missing toxic recall. `EvaluationResult.meets_targets` currently returns a pass for missing recall after the ROC-AUC gate, while its docstring and the proposal's safety acceptance criterion call for evidence of toxic-class recall.
 - Publish `dse.pipeline.PipelineState` and the real transition entry point, including the exception contract for invalid events. Confirm the FR-07 unknown-trend and epidemiology cut-off semantics before wiring the decision-table cases to the indicator.

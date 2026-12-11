@@ -56,9 +56,9 @@ ACYCLIC_SENTINEL: Final[str] = ""
 class SplitResult:
     """Index arrays for one train/validation/test partition, plus its diagnostics."""
 
-    train_idx: np.ndarray
-    valid_idx: np.ndarray
-    test_idx: np.ndarray
+    train_idx: IntArray
+    valid_idx: IntArray
+    test_idx: IntArray
     strategy: SplitStrategy
     seed: int | None
     n_scaffolds: int
@@ -76,7 +76,7 @@ class SplitResult:
     def sizes(self) -> tuple[int, int, int]:
         return len(self.train_idx), len(self.valid_idx), len(self.test_idx)
 
-    def class_balance(self, labels: np.ndarray) -> dict[str, float]:
+    def class_balance(self, labels: FloatArray) -> dict[str, float]:
         """Positive rate in each fold.  A large gap means the split is unusable."""
         labels = np.asarray(labels)
         return {
@@ -141,7 +141,7 @@ def scaffold_split(
     *,
     fractions: tuple[float, float, float] = DEFAULT_FRACTIONS,
     strategy: SplitStrategy = "scaffold",
-    labels: np.ndarray | pd.Series | None = None,
+    labels: FloatArray | pd.Series | None = None,
     seed: int | None = None,
 ) -> SplitResult:
     """Partition molecules into train/validation/test by scaffold.
@@ -231,7 +231,7 @@ def _shuffle_within_size_bands(
 
 
 def _order_for_stratification(
-    members: list[list[int]], labels: np.ndarray, seed: int | None
+    members: list[list[int]], labels: FloatArray, seed: int | None
 ) -> list[list[int]]:
     """Interleave positive-rich and positive-poor groups.
 
@@ -270,7 +270,7 @@ def _scaffold_overlap(
     return len((train_k & valid_k) | (train_k & test_k) | (valid_k & test_k))
 
 
-def _log_split(result: SplitResult, labels: np.ndarray | pd.Series | None) -> None:
+def _log_split(result: SplitResult, labels: FloatArray | pd.Series | None) -> None:
     n_train, n_valid, n_test = result.sizes
     total = max(n_train + n_valid + n_test, 1)
     logger.info(
@@ -308,7 +308,7 @@ def repeated_scaffold_splits(
     n_repeats: int = 5,
     base_seed: int = 42,
     fractions: tuple[float, float, float] = DEFAULT_FRACTIONS,
-    labels: np.ndarray | pd.Series | None = None,
+    labels: FloatArray | pd.Series | None = None,
 ) -> list[SplitResult]:
     """Generate independent scaffold splits for a variance estimate.
 

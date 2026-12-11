@@ -279,7 +279,8 @@ def test_model_card_requires_held_out_result(splits: tuple[str, ...]) -> None:
     """An exported card must disclose held-out performance even if training metrics exist."""
     data = {**CARD, "results": [{**EVALUATION, "split_name": split} for split in splits]}
     if "test" in splits:
-        assert tuple(result.split_name for result in ModelCard.model_validate(data).results) == splits
+        card = ModelCard.model_validate(data)
+        assert tuple(result.split_name for result in card.results) == splits
     else:
         with pytest.raises(ValidationError) as exc:
             ModelCard.model_validate(data)
