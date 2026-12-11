@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import struct
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from hypothesis import example, given
@@ -99,7 +99,7 @@ def test_probability_json_round_trip(efficacy: float, safety: float, uncertainty
             },
             "model_version": "0.1.0",
             "engine_version": "0.1.0",
-            "predicted_at": datetime(2025, 1, 1, tzinfo=timezone.utc),
+            "predicted_at": datetime(2025, 1, 1, tzinfo=UTC),
         }
     )
     restored = PredictionResponse.model_validate_json(prediction.model_dump_json())

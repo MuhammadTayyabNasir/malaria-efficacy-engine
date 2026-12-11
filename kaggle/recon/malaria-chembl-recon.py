@@ -36,7 +36,7 @@ import sys
 import time
 import warnings
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -88,7 +88,7 @@ TARGET_ORGANISM = "Plasmodium falciparum"
 SEED = 42
 
 RESULTS: dict[str, object] = {
-    "generated_at": datetime.now(timezone.utc).isoformat(),
+    "generated_at": datetime.now(UTC).isoformat(),
     "target_organism": TARGET_ORGANISM,
     "seed": SEED,
 }

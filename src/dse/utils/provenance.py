@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -99,7 +99,7 @@ def build_manifest(
         source_url=source_url,
         source_version=source_version,
         licence=licence,
-        retrieved_at=datetime.now(timezone.utc),
+        retrieved_at=datetime.now(UTC),
         row_count=len(frame),
         column_count=int(frame.shape[1]),
         sha256=sha256_dataframe(frame),

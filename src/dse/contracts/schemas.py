@@ -20,7 +20,7 @@ purpose.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Annotated, Any, Literal
 
 import pandera.pandas as pa
@@ -77,7 +77,7 @@ class SafetyLabel(int, Enum):
     TOXIC = 1
 
 
-class PrevalenceTrend(str, Enum):
+class PrevalenceTrend(StrEnum):
     """Direction of prevalence over the last three reporting periods."""
 
     FALLING = "falling"
@@ -86,7 +86,7 @@ class PrevalenceTrend(str, Enum):
     UNKNOWN = "unknown"
 
 
-class ProductionTiming(str, Enum):
+class ProductionTiming(StrEnum):
     """Output of the rule-based production-relevance indicator (proposal S1.3.3)."""
 
     NOT_RECOMMENDED = "not_recommended"
@@ -95,7 +95,7 @@ class ProductionTiming(str, Enum):
     PRODUCE_NOW = "produce_now"
 
 
-class ProductionScale(str, Enum):
+class ProductionScale(StrEnum):
     """Relative scale.  Deliberately unitless: we have no sales data to calibrate on."""
 
     NONE = "none"

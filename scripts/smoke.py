@@ -22,7 +22,7 @@ import sys
 import time
 import traceback
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 import pandas as pd
@@ -127,7 +127,7 @@ def stage_clean() -> pd.DataFrame:
     from dse.ingest.clean import clean_bioactivity
 
     rng = np.random.default_rng(0)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     raw = pd.DataFrame(
         {
             "source": "chembl",
@@ -312,7 +312,7 @@ def main() -> int:
     parser.add_argument("--network", action="store_true", help="also exercise live APIs")
     args = parser.parse_args()
 
-    print(f"\nSmoke test — {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n")
+    print(f"\nSmoke test — {datetime.now(UTC).isoformat(timespec='seconds')}\n")
     t0 = time.perf_counter()
 
     stage_imports()

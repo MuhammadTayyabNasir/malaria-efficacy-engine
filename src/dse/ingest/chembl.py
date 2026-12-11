@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Final
 
 import pandas as pd
@@ -277,7 +277,7 @@ def fetch_bioactivity(
     The organism filter is verified against the returned data unless ``verify_filter``
     is switched off, which only the unit tests do.
     """
-    retrieved_at = datetime.now(timezone.utc)
+    retrieved_at = datetime.now(UTC)
     rows = [
         _normalise_record(rec, retrieved_at)
         for rec in iter_activities(

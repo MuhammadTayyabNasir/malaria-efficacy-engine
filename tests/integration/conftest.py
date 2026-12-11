@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 import pandas as pd
@@ -28,6 +28,6 @@ def make_raw_frame(smiles: list[str], *, seed: int = 0) -> pd.DataFrame:
             "standard_value": rng.uniform(10, 10000, len(smiles)),
             "standard_units": "nM",
             "pchembl_value": rng.uniform(4.0, 9.0, len(smiles)),
-            "retrieved_at": datetime.now(timezone.utc),
+            "retrieved_at": datetime.now(UTC),
         }
     )

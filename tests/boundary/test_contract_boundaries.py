@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
 
 import pandas as pd
@@ -40,7 +40,7 @@ from dse.contracts.schemas import (
 
 pytestmark = pytest.mark.boundary
 
-STAMP = datetime(2025, 1, 1, tzinfo=timezone.utc)
+STAMP = datetime(2025, 1, 1, tzinfo=UTC)
 DIGEST = sha256(b"fixture").hexdigest()
 YEAR_MIDPOINT = (EPI_YEAR_MIN + EPI_YEAR_MAX) // 2
 PROBABILITY_MIDPOINT = (PROB_MIN + PROB_MAX) / 2
