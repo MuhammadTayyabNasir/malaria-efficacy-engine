@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Final
 
+import numpy as np
 import pandas as pd
 import requests
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
@@ -129,9 +130,13 @@ def _relative_change(series: pd.Series, window: int = TREND_WINDOW) -> pd.Series
     not an infinite one; those become NaN and are classified ``unknown``.
     """
     earlier = series.shift(window - 1)
-    with pd.option_context("mode.use_inf_as_na", True):
-        change = (series - earlier) / earlier.replace(0.0, pd.NA)
-    return pd.to_numeric(change, errors="coerce")
+    # A zero baseline makes the relative change undefined, not infinite: "cases went
+    # from none to some" is a categorical event, not a percentage. Both the division by
+    # zero and any inf that survives it become NaN, which _classify_trend reads as
+    # "unknown". (pandas' use_inf_as_na option did this implicitly and is deprecated.)
+    change = (series - earlier) / earlier.replace(0.0, np.nan)
+    change = pd.to_numeric(change, errors="coerce")
+    return change.replace([np.inf, -np.inf], np.nan)
 
 
 def build_epidemiology_table(
