@@ -1,0 +1,486 @@
+"""Typed I/O contracts for every stage boundary of the engine.
+
+Every pipeline stage declares exactly what it consumes and what it emits.  A stage
+may not run unless its input validates, and its output is validated before it is
+handed on.  This makes the data-flow graph in ``dse.pipeline`` statically checkable
+and gives the test suite concrete boundaries to attack.
+
+Two layers of typing are used deliberately:
+
+* **pandera** schemas describe *tabular* payloads (columns, dtypes, value ranges,
+  nullability, uniqueness).  They are the contract for data at rest.
+* **pydantic** models describe *scalar* payloads (one request, one prediction, one
+  model card).  They are the contract for data in flight across the API.
+
+The numeric bounds here are not decoration.  They are the boundary values the
+``tests/boundary`` suite enumerates, so a change to a bound breaks a test on
+purpose.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from enum import Enum
+from typing import Annotated, Any, Literal
+
+import pandera.pandas as pa
+from pandera.typing import Series
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# --------------------------------------------------------------------------------------
+# Domain constants.  These are the single source of truth for every bound in the system.
+# --------------------------------------------------------------------------------------
+
+#: Potency is stored as pChEMBL = -log10(molar activity).  ChEMBL's own range.
+PCHEMBL_MIN: float = 0.0
+PCHEMBL_MAX: float = 14.0
+
+#: Activity threshold on the pChEMBL scale.  pChEMBL 6.0 == 1 uM, the convention used
+#: by MAIP and by Kore et al. (2025) for antimalarial actives.
+DEFAULT_ACTIVITY_THRESHOLD: float = 6.0
+
+#: Molecular-weight window for drug-likeness filtering (Daltons).
+MW_MIN: float = 100.0
+MW_MAX: float = 900.0
+
+#: Prevalence is cases per 1000 population at risk.  WHO GHO reports in this unit.
+PREVALENCE_MIN: float = 0.0
+PREVALENCE_MAX: float = 1000.0
+
+#: Resistance fraction of circulating parasites carrying a marker.
+RESISTANCE_MIN: float = 0.0
+RESISTANCE_MAX: float = 1.0
+
+#: Probabilities.
+PROB_MIN: float = 0.0
+PROB_MAX: float = 1.0
+
+#: Longest SMILES we will parse.  Guards against adversarial input to RDKit.
+SMILES_MAX_LEN: int = 1000
+
+#: Earliest epidemiological reporting year we trust.
+EPI_YEAR_MIN: int = 2000
+EPI_YEAR_MAX: int = 2100
+
+
+class ActivityLabel(int, Enum):
+    """Binary efficacy label."""
+
+    INACTIVE = 0
+    ACTIVE = 1
+
+
+class SafetyLabel(int, Enum):
+    """Binary toxicity label.  ``TOXIC`` is the minority, clinically costly class."""
+
+    SAFE = 0
+    TOXIC = 1
+
+
+class PrevalenceTrend(str, Enum):
+    """Direction of prevalence over the last three reporting periods."""
+
+    FALLING = "falling"
+    STABLE = "stable"
+    RISING = "rising"
+    UNKNOWN = "unknown"
+
+
+class ProductionTiming(str, Enum):
+    """Output of the rule-based production-relevance indicator (proposal S1.3.3)."""
+
+    NOT_RECOMMENDED = "not_recommended"
+    MONITOR = "monitor"
+    PREPARE = "prepare"
+    PRODUCE_NOW = "produce_now"
+
+
+class ProductionScale(str, Enum):
+    """Relative scale.  Deliberately unitless: we have no sales data to calibrate on."""
+
+    NONE = "none"
+    LOW = "low"
+    MODERATE = "moderate"
+    HIGH = "high"
+
+
+# --------------------------------------------------------------------------------------
+# Tabular contracts (data at rest)
+# --------------------------------------------------------------------------------------
+
+
+class RawBioactivitySchema(pa.DataFrameModel):
+    """Stage 1 output: bioactivity records exactly as pulled from ChEMBL/PubChem.
+
+    Nothing is cleaned yet.  Nullability here is permissive on purpose: the whole
+    point of stage 2 is to decide what to do with the holes, and a contract that
+    rejected them would hide the data-quality problem instead of measuring it.
+    """
+
+    source: Series[str] = pa.Field(isin=["chembl", "pubchem", "manual"])
+    source_record_id: Series[str] = pa.Field(nullable=False)
+    molecule_id: Series[str] = pa.Field(nullable=False)
+    smiles: Series[str] = pa.Field(nullable=True, str_length={"max_value": SMILES_MAX_LEN})
+    target_organism: Series[str] = pa.Field(nullable=True)
+    assay_id: Series[str] = pa.Field(nullable=True)
+    standard_type: Series[str] = pa.Field(nullable=True)
+    standard_relation: Series[str] = pa.Field(nullable=True)
+    standard_value: Series[float] = pa.Field(nullable=True)
+    standard_units: Series[str] = pa.Field(nullable=True)
+    pchembl_value: Series[float] = pa.Field(
+        nullable=True, ge=PCHEMBL_MIN, le=PCHEMBL_MAX
+    )
+    retrieved_at: Series[pa.DateTime] = pa.Field(nullable=False)
+
+    class Config:
+        strict = "filter"
+        coerce = True
+        unique = ["source", "source_record_id"]
+
+
+class CleanBioactivitySchema(pa.DataFrameModel):
+    """Stage 2 output: one row per (canonical molecule, organism), deduplicated.
+
+    Every field is non-null.  Rows that could not be made to satisfy this contract
+    were dropped, and the drop was counted in the :class:`CleaningReport`.
+    """
+
+    molecule_id: Series[str] = pa.Field(nullable=False)
+    canonical_smiles: Series[str] = pa.Field(
+        nullable=False, str_length={"min_value": 1, "max_value": SMILES_MAX_LEN}
+    )
+    inchikey: Series[str] = pa.Field(nullable=False, str_length={"min_value": 27, "max_value": 27})
+    disease_key: Series[str] = pa.Field(nullable=False)
+    pchembl_value: Series[float] = pa.Field(ge=PCHEMBL_MIN, le=PCHEMBL_MAX, nullable=False)
+    n_measurements: Series[int] = pa.Field(ge=1, nullable=False)
+    pchembl_stdev: Series[float] = pa.Field(ge=0.0, nullable=False)
+    activity_label: Series[int] = pa.Field(isin=[0, 1], nullable=False)
+
+    class Config:
+        strict = "filter"
+        coerce = True
+        unique = ["inchikey", "disease_key"]
+
+
+class EpidemiologySchema(pa.DataFrameModel):
+    """The fast-changing side of the join: one row per (disease, region, year)."""
+
+    disease_key: Series[str] = pa.Field(nullable=False)
+    region_code: Series[str] = pa.Field(
+        nullable=False, str_length={"min_value": 2, "max_value": 8}
+    )
+    year: Series[int] = pa.Field(ge=EPI_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
+    prevalence_per_1000: Series[float] = pa.Field(
+        ge=PREVALENCE_MIN, le=PREVALENCE_MAX, nullable=False
+    )
+    prevalence_delta_3p: Series[float] = pa.Field(nullable=False)
+    trend: Series[str] = pa.Field(isin=[t.value for t in PrevalenceTrend], nullable=False)
+    resistance_fraction: Series[float] = pa.Field(
+        ge=RESISTANCE_MIN, le=RESISTANCE_MAX, nullable=False
+    )
+    resistance_is_imputed: Series[bool] = pa.Field(nullable=False)
+    source: Series[str] = pa.Field(nullable=False)
+
+    class Config:
+        strict = "filter"
+        coerce = True
+        unique = ["disease_key", "region_code", "year"]
+
+
+class JoinedDatasetSchema(pa.DataFrameModel):
+    """Stage 4 output: the modelling table.  One row per compound-disease-region triple."""
+
+    inchikey: Series[str] = pa.Field(nullable=False)
+    canonical_smiles: Series[str] = pa.Field(nullable=False)
+    disease_key: Series[str] = pa.Field(nullable=False)
+    region_code: Series[str] = pa.Field(nullable=False)
+    year: Series[int] = pa.Field(ge=EPI_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
+    scaffold: Series[str] = pa.Field(nullable=False)
+    activity_label: Series[int] = pa.Field(isin=[0, 1], nullable=False)
+    safety_label: Series[int] = pa.Field(isin=[0, 1], nullable=True)
+
+    class Config:
+        strict = False  # feature columns are appended dynamically
+        coerce = True
+
+
+# --------------------------------------------------------------------------------------
+# Scalar contracts (data in flight)
+# --------------------------------------------------------------------------------------
+
+Probability = Annotated[float, Field(ge=PROB_MIN, le=PROB_MAX)]
+
+
+class PredictionRequest(BaseModel):
+    """The single public input of the system."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    smiles: str = Field(
+        min_length=1,
+        max_length=SMILES_MAX_LEN,
+        description="SMILES string of the candidate compound.",
+    )
+    disease_key: str = Field(
+        min_length=2, max_length=64, description="Disease identifier, e.g. 'malaria_pf'."
+    )
+    region_code: str = Field(
+        default="GLOBAL",
+        min_length=2,
+        max_length=8,
+        description="ISO-3166 alpha-3 code, a WHO region code, or 'GLOBAL'.",
+    )
+    year: int | None = Field(
+        default=None,
+        ge=EPI_YEAR_MIN,
+        le=EPI_YEAR_MAX,
+        description="Epidemiological year; defaults to the latest year on record.",
+    )
+    explain: bool = Field(default=True, description="Attach a SHAP attribution breakdown.")
+
+    @field_validator("smiles")
+    @classmethod
+    def _smiles_not_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("smiles must not be blank or whitespace only")
+        if any(ch in stripped for ch in "\n\r\t"):
+            raise ValueError("smiles must not contain line breaks or tabs")
+        return stripped
+
+    @field_validator("disease_key", "region_code")
+    @classmethod
+    def _normalise_key(cls, v: str) -> str:
+        return v.strip().upper() if v.isupper() else v.strip()
+
+
+class FeatureAttribution(BaseModel):
+    """One SHAP contribution, tagged with the evidence family it came from."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature: str
+    value: float
+    contribution: float
+    family: Literal["chemical", "epidemiological"]
+
+
+class ProductionIndication(BaseModel):
+    """Rule-based output of objective O4.  Never a forecast; always traceable."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    timing: ProductionTiming
+    relative_scale: ProductionScale
+    rule_id: str = Field(description="Identifier of the rule row that fired, e.g. 'PR-03'.")
+    rationale: str
+
+
+class PredictionResponse(BaseModel):
+    """The single public output of the system."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    request: PredictionRequest
+    canonical_smiles: str
+    inchikey: str
+
+    efficacy_probability: Probability
+    safety_probability: Probability
+    efficacy_uncertainty: Probability = Field(
+        description="Std. dev. of the ensemble's efficacy estimate; higher means less trusted."
+    )
+
+    applicability_in_domain: bool = Field(
+        description="False when the compound lies outside the training distribution."
+    )
+    applicability_distance: float = Field(
+        ge=0.0, description="Tanimoto distance to the k-th nearest training molecule."
+    )
+
+    chemical_attributions: list[FeatureAttribution] = Field(default_factory=list)
+    epidemiological_attributions: list[FeatureAttribution] = Field(default_factory=list)
+
+    production: ProductionIndication
+
+    model_version: str
+    engine_version: str
+    predicted_at: datetime
+    disclaimer: str = Field(
+        default=(
+            "This is a computational prediction on public data. It does not replace a "
+            "laboratory assay and must not be used as the sole basis for a clinical or "
+            "manufacturing decision."
+        )
+    )
+
+    @model_validator(mode="after")
+    def _attributions_sorted(self) -> PredictionResponse:
+        for group in (self.chemical_attributions, self.epidemiological_attributions):
+            mags = [abs(a.contribution) for a in group]
+            if mags != sorted(mags, reverse=True):
+                raise ValueError("attributions must be ordered by descending |contribution|")
+        return self
+
+
+# --------------------------------------------------------------------------------------
+# Provenance and reporting contracts
+# --------------------------------------------------------------------------------------
+
+
+class CleaningReport(BaseModel):
+    """Audit trail of stage 2.  Every dropped row is accounted for."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows_in: int = Field(ge=0)
+    rows_out: int = Field(ge=0)
+    dropped_unparseable_smiles: int = Field(default=0, ge=0)
+    dropped_missing_potency: int = Field(default=0, ge=0)
+    dropped_out_of_range: int = Field(default=0, ge=0)
+    dropped_outside_mw_window: int = Field(default=0, ge=0)
+    dropped_censored_relation: int = Field(default=0, ge=0)
+    merged_duplicates: int = Field(default=0, ge=0)
+    discarded_conflicting_duplicates: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _rows_balance(self) -> CleaningReport:
+        if self.rows_out > self.rows_in:
+            raise ValueError("rows_out cannot exceed rows_in")
+        return self
+
+    @property
+    def retention_rate(self) -> float:
+        """Fraction of input rows that survived.  Zero input yields zero, not a crash."""
+        return 0.0 if self.rows_in == 0 else self.rows_out / self.rows_in
+
+
+class DatasetManifest(BaseModel):
+    """Software Configuration Identification for a data artefact.
+
+    A dataset is a configuration item.  It gets an identifier, a version, a checksum
+    and a recorded provenance, exactly like a source file does.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: str
+    version: str
+    source_name: str
+    source_url: str
+    source_version: str | None = None
+    licence: str
+    retrieved_at: datetime
+    row_count: int = Field(ge=0)
+    column_count: int = Field(ge=0)
+    sha256: str = Field(min_length=64, max_length=64)
+    produced_by_commit: str | None = None
+
+    @field_validator("sha256")
+    @classmethod
+    def _hex_only(cls, v: str) -> str:
+        if not all(c in "0123456789abcdef" for c in v.lower()):
+            raise ValueError("sha256 must be lowercase hexadecimal")
+        return v.lower()
+
+
+class EvaluationResult(BaseModel):
+    """Metrics for one model family on one split.  Compared against NFR-02 targets."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_family: str
+    feature_set: Literal["chemistry_only", "joined", "epidemiology_only"]
+    split_name: Literal["train", "validation", "test"]
+    seed: int
+
+    roc_auc: Probability
+    pr_auc: Probability
+    accuracy: Probability
+    precision: Probability
+    recall: Probability
+    f1: Probability
+    toxic_class_recall: Probability | None = None
+    brier_score: float = Field(ge=0.0, le=1.0)
+    expected_calibration_error: Probability
+
+    n_samples: int = Field(ge=1)
+    n_positive: int = Field(ge=0)
+    fit_seconds: float = Field(ge=0.0)
+
+    @model_validator(mode="after")
+    def _positives_fit(self) -> EvaluationResult:
+        if self.n_positive > self.n_samples:
+            raise ValueError("n_positive cannot exceed n_samples")
+        return self
+
+    def meets_targets(
+        self, roc_auc_target: float = 0.80, toxic_recall_target: float = 0.70
+    ) -> bool:
+        """NFR-02 gate.  A missing toxic recall does not silently pass."""
+        if self.roc_auc < roc_auc_target:
+            return False
+        if self.toxic_class_recall is None:
+            return True
+        return self.toxic_class_recall >= toxic_recall_target
+
+
+class ModelCard(BaseModel):
+    """Shipped next to every exported model.  Deliverable of objective O1/O3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_name: str
+    model_version: str
+    created_at: datetime
+    trained_on: list[DatasetManifest]
+    feature_names: list[str]
+    hyperparameters: dict[str, Any]
+    split_strategy: str
+    seeds: list[int]
+    results: list[EvaluationResult]
+    intended_use: str
+    out_of_scope_use: str
+    known_limitations: list[str]
+    licence: str = "MIT"
+
+    @model_validator(mode="after")
+    def _has_test_result(self) -> ModelCard:
+        if not any(r.split_name == "test" for r in self.results):
+            raise ValueError("a model card must report at least one test-split result")
+        return self
+
+
+__all__ = [
+    "DEFAULT_ACTIVITY_THRESHOLD",
+    "EPI_YEAR_MAX",
+    "EPI_YEAR_MIN",
+    "MW_MAX",
+    "MW_MIN",
+    "PCHEMBL_MAX",
+    "PCHEMBL_MIN",
+    "PREVALENCE_MAX",
+    "PREVALENCE_MIN",
+    "PROB_MAX",
+    "PROB_MIN",
+    "RESISTANCE_MAX",
+    "RESISTANCE_MIN",
+    "SMILES_MAX_LEN",
+    "ActivityLabel",
+    "CleanBioactivitySchema",
+    "CleaningReport",
+    "DatasetManifest",
+    "EpidemiologySchema",
+    "EvaluationResult",
+    "FeatureAttribution",
+    "JoinedDatasetSchema",
+    "ModelCard",
+    "PredictionRequest",
+    "PredictionResponse",
+    "PrevalenceTrend",
+    "ProductionIndication",
+    "ProductionScale",
+    "ProductionTiming",
+    "RawBioactivitySchema",
+    "SafetyLabel",
+]

@@ -1,0 +1,174 @@
+# Malaria Efficacy Engine
+
+A generic, contract-driven data-science engine for predicting compound efficacy and
+safety against a named disease, instantiated first for **malaria (*Plasmodium
+falciparum*)**.
+
+Final Year Project, Group 16 — Information Technology University of the Punjab.
+Advisor: Dr. Usman Younis. Co-advisor: Dr. Farrukh Mahmood.
+
+---
+
+## What this is
+
+The proposal's thesis is that existing QSAR/ADMET tools judge a molecule on its
+chemistry alone, and that joining chemical evidence with **epidemiological context**
+produces a prediction that is both scientifically grounded and usable by someone
+deciding what to produce.
+
+This repository implements that as a pipeline with typed contracts at every stage
+boundary, so the data-flow graph is checkable and every claim is traceable to a
+measurement.
+
+```
+ChEMBL ──┐
+PubChem ─┼─► ingest ─► clean ─► featurise ─┐
+Tox21 ───┘   (audited)  (RDKit)            ├─► join ─► scaffold split ─► model zoo ─► evaluate ─► export
+                                           │                                  │
+WHO GHO ─► epidemiology ───────────────────┘                          statistical
+           (incidence, trend, resistance)                              comparison
+```
+
+**Input:** one SMILES string + a disease key + a region code.
+**Output:** efficacy probability, safety probability, calibrated uncertainty, an
+applicability-domain verdict, a SHAP attribution split into chemical and
+epidemiological families, and a rule-based production indication — all under
+`PredictionResponse` in [`src/dse/contracts/schemas.py`](src/dse/contracts/schemas.py).
+
+---
+
+## Three things stated plainly
+
+### 1. There is no Google architecture called "Elephant and Goldfish"
+
+The nearest real work is Google Research's **Nested Learning / HOPE**
+([research.google, Nov 2025](https://research.google/blog/introducing-nested-learning-a-new-ml-paradigm-for-continual-learning/)),
+whose contribution is a *Continuum Memory System*: components that update at different
+frequencies, so fast-moving information does not overwrite slow-moving structure.
+
+That idea does map onto this problem. Chemistry is slow — the relationship between a
+quinoline core and antimalarial activity does not change month to month. Epidemiology
+is fast — incidence, trend and resistance move continuously, and WHO revises them
+annually. A single model trained once on a frozen join cannot track the fast half
+without retraining the slow half.
+
+So a **dual-timescale fusion model** is implemented and named accordingly:
+
+| Component | Role | Update cadence |
+|---|---|---|
+| *Elephant* | chemistry backbone — molecular representation, learned on the full corpus | rarely; expensive |
+| *Goldfish* | epidemiology head — incidence, trend, resistance | frequently; cheap |
+| Gated fusion | learned gate deciding how much context modulates the chemical prior | with the head |
+
+**It is a candidate, not a conclusion.** It competes against the other families on the
+same splits and seeds and ships only if it wins by a *paired* statistical test
+([`statistics.py`](src/dse/evaluation/statistics.py): DeLong for same-test-set
+comparisons, Nadeau–Bengio corrected t for repeated splits, Holm for multiplicity).
+If it adds nothing over XGBoost on joined features, that is reported as the finding.
+
+### 2. Published numbers are not comparable to ours, and the gap is measurable
+
+The proposal's Table 4.4 cites ROC-AUC up to **0.973** for an antimalarial random
+forest. That figure comes from a random 80/20 split. Public assay data is dense with
+congeneric series, so a random split places near-identical analogues on both sides of
+the boundary and scores the model on interpolation within a series it has already seen.
+
+We therefore run **both splits and report the difference as a measured quantity**
+(`q6_leakage_gap` in the reconnaissance output). The scaffold-split number is the
+honest one, and it is the one the 0.80 target is set against.
+
+### 3. Accuracy has a ceiling set by the data, and we measure it before promising anything
+
+ChEMBL contains replicate measurements of the same molecule from different
+laboratories. Where replicates disagree, the binary label at pChEMBL = 6 is partly
+noise, and no model can predict noise. The reconnaissance run quantifies this —
+pooled replicate standard deviation, and the fraction of molecules sitting within one
+such deviation of the threshold — which bounds attainable accuracy from above.
+Claiming a number above that bound would be claiming to have fitted noise.
+
+---
+
+## Where the work runs
+
+| Stage | Where | Why |
+|---|---|---|
+| Bulk ChEMBL download, RDKit standardisation, descriptor computation | **Kaggle (CPU)** | ~81k records; Kaggle's bandwidth and 20 GB working storage beat a laptop |
+| Model search, repeated-split evaluation | **Kaggle (CPU/TPU)** | GPU quota exhausted; tree models are CPU-bound anyway |
+| Contracts, cleaning rules, splitters, statistics, tests, CI | **local + GitHub** | small, reviewable, version-controlled |
+| What comes back | **aggregates only** | metrics, audit reports, scaffold statistics, model cards — never the raw table |
+
+Reconnaissance notebook: [`kaggle/recon/`](kaggle/recon/).
+
+---
+
+## Install
+
+```bash
+python -m venv .venv && .venv/Scripts/activate      # Windows
+pip install -e ".[dev]"
+```
+
+RDKit, XGBoost and SHAP come with the base install. Deep models are optional:
+
+```bash
+pip install -e ".[deep]"
+```
+
+## Run the tests
+
+```bash
+pytest -q                     # unit + boundary + FSM + Markov + property
+pytest -m boundary            # boundary-value analysis only
+python scripts/quality/dfg_coverage.py src   # data-flow coverage
+```
+
+Coverage gate is **85% with branch coverage**, enforced in `pyproject.toml` and in CI.
+
+---
+
+## Repository layout
+
+```
+src/dse/              the generic engine — knows nothing about malaria
+  contracts/          pydantic + pandera schemas; every stage boundary
+  ingest/             ChEMBL, WHO GHO; cleaning with a full audit trail
+  features/           RDKit descriptors, Morgan, MACCS, Murcko scaffolds
+  splits/             scaffold / balanced / stratified splitters with leak detection
+  models/             the model zoo
+  evaluation/         metrics and inferential statistics
+  explain/            SHAP, split into chemical vs epidemiological families
+  pipeline/           stage orchestration as an explicit state machine
+src/malaria/          the malaria instantiation — configuration, not code
+kaggle/               notebooks that run the heavy stages
+tests/                unit, boundary, fsm, markov, property, integration
+docs/                 SCM plan, test strategy, quality report
+```
+
+## Documentation
+
+- [`docs/SCM_PLAN.md`](docs/SCM_PLAN.md) — configuration identification, control,
+  status accounting and audit
+- [`docs/TEST_STRATEGY.md`](docs/TEST_STRATEGY.md) — technique-to-requirement mapping
+- [`docs/QUALITY.md`](docs/QUALITY.md) — SonarQube setup and quality gates
+
+## Data sources and licences
+
+| Source | Used for | Licence |
+|---|---|---|
+| ChEMBL | bioactivity, efficacy labels | CC BY-SA 3.0 |
+| PubChem BioAssay | cross-checks | public domain |
+| Tox21 / ClinTox | toxicity labels | MIT (MoleculeNet) |
+| WHO Global Health Observatory | incidence, trend | CC BY-NC-SA 3.0 IGO |
+
+Datasets are configuration items: versioned by SHA-256 manifest, not by committing
+bytes. See `DatasetManifest`.
+
+## Disclaimer
+
+Predictions are computational estimates on public data. They do not replace a
+laboratory assay and must not be the sole basis for any clinical or manufacturing
+decision.
+
+## Licence
+
+MIT.

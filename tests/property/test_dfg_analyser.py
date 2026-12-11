@@ -1,0 +1,120 @@
+"""Check def-use reports against small examples with independently known reaching sites."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from textwrap import dedent
+
+import pytest
+
+pytestmark = pytest.mark.property
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "quality" / "dfg_coverage.py"
+
+
+@pytest.mark.parametrize(
+    ("source", "dead", "undefined", "expected_coverage"),
+    [
+        ("""
+        def f(flag):
+            if flag:
+                lost = 42
+            return flag
+        """, [("lost", 3)], [], 0.5),
+        ("""
+        def f(values):
+            total = 0
+            for value in values:
+                total = total + value
+            return total
+        """, [], [], 1.0),
+        ("""
+        def f(values, item):
+            result = [item * 2 for item in values if item > 0]
+            return result, item
+        """, [], [], 1.0),
+        ("""
+        def f(values):
+            result = [0 for lost in values]
+            return result
+        """, [("lost", 2)], [], 2 / 3),
+        ("""
+        def f(flag):
+            if flag:
+                result = 10
+            return result
+        """, [], [("result", 4)], 1.0),
+        ("""
+        def f(values):
+            for item in values:
+                last = item
+            return last
+        """, [], [("last", 4)], 1.0),
+        ("""
+        def f(flag):
+            result = 1
+            result = 2
+            _ = 3
+            if flag:
+                del result
+            return result
+        """, [("result", 2)], [("result", 7)], 2 / 3),
+        ("""
+        def f(values):
+            for item in values:
+                x = item
+                break
+            else:
+                x = 0
+            return x
+        """, [], [], 1.0),
+        ("""
+        def f(flag):
+            try:
+                if flag:
+                    raise ValueError()
+                result = 2
+            finally:
+                return result
+        """, [], [("result", 7)], 1.0),
+        ("""
+        def f(values):
+            def read():
+                return total
+            total = sum(values)
+            return read()
+        """, [], [], 1.0),
+    ],
+)
+def test_exact_dfg_findings(
+    source: str, dead: list[tuple[str, int]], undefined: list[tuple[str, int]],
+    expected_coverage: float, tmp_path: Path,
+) -> None:
+    """Exercise the same CLI and machine-readable evidence used by CI."""
+    (tmp_path / "fixture.py").write_text(dedent(source).lstrip("\n"), encoding="utf-8")
+    process = subprocess.run(
+        [sys.executable, str(SCRIPT), str(tmp_path)], check=False,
+        capture_output=True, text=True, encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "COLUMNS": "160"},
+    )
+    assert process.returncode == int(bool(dead or undefined)), process.stderr
+    reports = json.loads(process.stdout)
+    assert [report["function"] for report in reports] == (
+        ["f", "f.read"] if "def read()" in source else ["f"]
+    )
+    report = reports[0]
+    assert report["function"] == "f"
+    assert report["all_defs_coverage"] == pytest.approx(expected_coverage)
+    assert [(item["name"], item["line"]) for item in report["dead_stores"]] == dead
+    assert [(item["name"], item["line"]) for item in report["use_before_def"]] == undefined
+    if "total = total + value" in source:
+        # The second assignment reaches a use on the next iteration and at loop exit.
+        loop_definition = next(
+            chain for chain in report["def_use_chains"]
+            if chain["definition"]["name"] == "total" and chain["definition"]["line"] == 4
+        )
+        assert {site["line"] for site in loop_definition["uses"]} == {4, 5}
+    assert "All defs" in process.stderr

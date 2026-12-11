@@ -1,0 +1,18 @@
+name: Bug
+description: Report a reproducible engine or quality-gate failure
+labels: [bug]
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the command, inputs, Python version and relevant artefact IDs.
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Expected and observed behaviour
+      description: Include the error and affected requirement or check, if known.
+    validations:
+      required: true

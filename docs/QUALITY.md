@@ -1,0 +1,68 @@
+# Quality engineering
+
+## Delivered
+
+| Evidence | How to run it |
+| --- | --- |
+| Scalar and tabular contract BVA, text partitions, checksum rules, molecular-weight window and activity cut-off | `pytest -q -m boundary` |
+| Lifecycle specification, legal and illegal event coverage, reachability and unique export path | `pytest -q -m fsm` |
+| Seeded bootstrap and engine scaffold-split evidence, concentration, known Markov chain and stratified chi-squared test | `pytest -q -m markov` |
+| Hypothesis invariants and synthetic def-use cases | `pytest -q -m property` |
+| Static def-use chains, all-defs coverage, dead stores and potential unbound uses | `python scripts/quality/dfg_coverage.py > dfg.json` |
+| Python 3.10–3.12 CI, CodeQL workflow, PR title validation and issue/PR templates | Review workflow check results and the reports attached to each run. |
+| Configuration control and proposal traceability | [SCM plan](SCM_PLAN.md) and [test strategy](TEST_STRATEGY.md). |
+
+`pyproject.toml` owns tool settings, pytest markers and the 85% branch coverage gate. Run `pytest -q` for that gate. A marker-only run still inherits the repository gate, so add `--no-cov` for an isolated diagnostic. The `dev` Hypothesis profile is the default and CI selects the larger `ci` profile. Set `DSE_ALLOW_NETWORK=1` to include network-marked cases in a run.
+
+The DFG command writes JSON to stdout and a Rich table to stderr. Its denominator is reachable local definitions, including parameters and comprehension targets, with `_` excluded. Overwriting a definition before any reachable read is a dead store. An unbound reaching path is reported even when the same use also has a valid reaching definition. The analysis follows syntactic control flow, including loop back edges and conservative exception edges. It approximates branch feasibility, closure use, deferred generators and runtime effects. Review findings against those semantics. The JSON records static chains for test design. Dynamic all-uses coverage requires runtime evidence.
+
+## Sonar
+
+Generate the reports at the repository root in the development environment. Use the configured coverage gate and retain the reports even when a check reports findings.
+
+```sh
+pytest -q
+ruff check --output-format=json --output-file=ruff.json .
+bandit -c pyproject.toml -r src scripts/quality -f json -o bandit.json
+```
+
+Install `bandit[toml]` if Bandit requires TOML support in the local Python environment. The CI lint job also saves Ruff SARIF for review. Sonar imports the Ruff JSON, Bandit JSON and coverage XML from the Python 3.11 jobs. [Sonar external-analyser report settings](https://docs.sonarsource.com/sonarqube-community-build/analyzing-source-code/importing-external-issues/external-analyzer-reports)
+
+### SonarQube Cloud (SonarCloud)
+
+Import the GitHub repository, set `sonar.projectKey` and replace `REPLACE_ME` with the assigned organisation key. Add the project analysis token as the GitHub Actions secret `SONAR_TOKEN`. Use `SONAR_HOST_URL` as a GitHub Actions variable if the instance differs from `https://sonarcloud.io`. The scan steps skip when Actions supplies an empty token. [GitHub Actions secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
+
+The free OSS plan applies to public repositories. Sonar also lists a separate Free plan with limited private analysis. Use Community Build for this private FYP repository if the team wants to keep analysis and reports local or the hosted plan is unsuitable. [SonarQube Cloud plans](https://docs.sonarsource.com/sonarqube-cloud/administering-sonarcloud/managing-subscription/subscription-plans)
+
+### Local SonarQube Community Build
+
+```sh
+docker run --name dse-sonarqube -p 127.0.0.1:9000:9000 -d sonarqube:community
+```
+
+Open `http://localhost:9000`, finish the initial sign-in and create a local project with key `group16-malaria-efficacy-engine`. Generate an analysis token and set it in the shell environment as `SONAR_TOKEN`. Generate the reports above and run SonarScanner CLI from the repository root. The empty organisation override removes the cloud placeholder for the local scan.
+
+```sh
+sonar-scanner -Dsonar.host.url=http://localhost:9000 -Dsonar.organization=
+```
+
+Review coverage, external issues and the quality gate in the local dashboard. [Community Build Docker instructions](https://docs.sonarsource.com/sonarqube-community-build/try-out-sonarqube)
+
+On an eligible private GitHub repository, enable GitHub Code Security and set the repository variable `DSE_ENABLE_CODEQL=1` to activate the separate workflow. SARIF remains available from lint regardless of CodeQL availability. [GitHub code scanning setup](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning)
+
+## Deferred work
+
+- The FSM executes its reference model now. The engine state-vocabulary check activates when `PipelineState` is available. Testing engine stage transitions and rollback requires the runtime interface.
+- Weighted bootstrap and the chi-squared stratified sampler use synthetic implementations. The determinism and stationarity checks also exercise the real balanced scaffold splitter.
+- The strategy defines the production decision table, RDKit-backed metamorphic checks, dynamic all-uses measurement, mutation runs and full-pipeline evaluation. These require the relevant engine entry points, model artefacts or milestone fixtures.
+- Repository protection and reviewer assignment require repository administration. The SCM plan records the required settings and reviewer responsibilities.
+
+## Requests to the engine track
+
+- Align Pandera's declared dependency and import in `pyproject.toml` and `src/dse/contracts/schemas.py`. The declared range is below 0.23, and the imported `pandera.pandas` module was introduced in 0.24. This prevents fresh-install collection wherever contracts are imported. [Pandera 0.24 documentation](https://pandera.readthedocs.io/en/v0.24.0/)
+- Move RDKit into an optional chemistry extra. CI currently installs the declared package and removes RDKit from its test environment before `pytest -q`. Keep chemistry imports lazy so the test and contract paths remain importable in that environment.
+- Replace Python 3.11-only `datetime.UTC` in `dse.utils.provenance` and any other core modules with a Python 3.10-compatible equivalent.
+- Validate request key lengths after trimming. Currently `" X "` becomes `"X"` and fails on a second validation. Empty and one-character normalised keys should be handled consistently. Update the recorded partitions and remove the strict expected-failure markers when fixed.
+- Confirm the policy for missing toxic recall. `EvaluationResult.meets_targets` currently returns a pass for missing recall after the ROC-AUC gate, while its docstring and the proposal's safety acceptance criterion call for evidence of toxic-class recall.
+- Publish `dse.pipeline.PipelineState` and the real transition entry point, including the exception contract for invalid events. Confirm the FR-07 unknown-trend and epidemiology cut-off semantics before wiring the decision-table cases to the indicator.
+- Add `ruff.json`, `ruff.sarif`, `bandit.json` and `dfg.json` to the ignore policy if reports are routinely generated at the root.
