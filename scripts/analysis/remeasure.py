@@ -173,7 +173,7 @@ def evaluate(
     models = {
         "majority_baseline": lambda: DummyClassifier(strategy="prior"),
         "logistic": lambda: LogisticRegression(
-            max_iter=2000, class_weight="balanced", n_jobs=-1, random_state=SEED
+            max_iter=2000, class_weight="balanced", random_state=SEED
         ),
         "random_forest": lambda: RandomForestClassifier(
             n_estimators=500, n_jobs=-1, class_weight="balanced_subsample", random_state=SEED

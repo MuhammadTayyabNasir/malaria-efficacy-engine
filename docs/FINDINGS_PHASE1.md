@@ -1,5 +1,26 @@
 # Phase 1 — Dataset Reconnaissance
 
+> ## ⚠ Corrections issued 2026-12-12 — read [`FINDINGS_PHASE2.md`](FINDINGS_PHASE2.md) first
+>
+> Three numbers in this document are **wrong**, and the record is kept rather than
+> rewritten so the error is auditable.
+>
+> 1. **Retention was 52.2%, not 42.7%.** The reconnaissance kernel computed a Murcko
+>    scaffold inside the same `try` block as the structure standardisation.
+>    `GetScaffoldForMol` raises on a molecule whose ring info was invalidated by salt
+>    stripping, so **13,167 of 81,387 rows were discarded as "unparseable" when they
+>    were perfectly valid** — and the loss concentrated in charged species and salts,
+>    so it was systematic, not random. 7,779 molecules have been recovered.
+> 2. **The assay ICC is 0.466, not 0.570.** The figure quoted here is
+>    `b²/(b²+w²)` over assay means, which is not an ICC: it ignores group sizes, so
+>    singleton assays inflate it. The conclusion is unchanged — still far above the
+>    ~0.3 at which assay becomes a serious confounder — but the number was wrong.
+> 3. **Every model number below was fitted on the depleted dataset** and is superseded.
+>
+> What survives unchanged: the silently-ignored ChEMBL filter (Q1), the censored-record
+> selection bias (Q1), the replicate-noise ceiling (0.45 log units), and the direction
+> and rough size of the random-vs-scaffold leakage gap.
+
 Run: Kaggle CPU kernel `justtayyab/malaria-chembl-recon`, 2026-12-11.
 Source: ChEMBL web services, `target_organism = Plasmodium falciparum`.
 Reproduce: `kaggle/recon/malaria-chembl-recon.py`. Raw snapshot published as the Kaggle
