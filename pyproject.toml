@@ -166,6 +166,26 @@ ignore_missing_imports = true
 disallow_subclassing_any = false
 plugins = ["pydantic.mypy"]
 
+# RDKit is a Python veneer over a C++ library. It ships partial, inconsistent inline
+# annotations: whole submodules are generated at import time, so mypy cannot see
+# Descriptors.MolWt or Chem.MolToInchiKey and reports attr-defined and no-untyped-call
+# against correct code. Skipping the import makes rdkit resolve to Any, which is the
+# truth of the situation.
+#
+# This is why CI caught eight errors that a local run without RDKit installed did not:
+# mypy only type-checks a library it can actually import. The matrix is doing its job.
+# ignore_errors additionally covers a genuine upstream defect: some RDKit releases ship
+# an `rdkit-stubs` package containing a .pyi that is not valid Python
+# (rdkit-stubs/Chem/rdMolDescriptors.pyi), which otherwise aborts the whole run with
+# "errors prevented further checking". The two settings together make the result
+# independent of which RDKit build happens to be installed.
+[[tool.mypy.overrides]]
+module = ["rdkit.*", "rdkit-stubs.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
+ignore_missing_imports = true
+ignore_errors = true
+
 [tool.bandit]
 exclude_dirs = ["tests", "data", "artifacts"]
 # B404/B603/B607: dse.utils.provenance shells out to `git rev-parse HEAD` to stamp

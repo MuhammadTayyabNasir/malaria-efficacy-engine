@@ -21,10 +21,23 @@ class Site:
     name: str
     line: int
     column: int
+    #: True when this definition binds an imported name. Kept out of the equality and
+    #: ordering key so a Site stays comparable by position alone, which the graph
+    #: relies on; `compare=False` is what makes that safe.
+    is_import: bool = field(default=False, compare=False)
 
-    def as_json(self) -> dict[str, str | int]:
-        return {"name": self.name, "line": self.line, "column": self.column}
+    def as_json(self) -> dict[str, str | int | bool]:
+        return {
+            "name": self.name,
+            "line": self.line,
+            "column": self.column,
+            "is_import": self.is_import,
+        }
 
+
+#: Names bound by the language or by convention rather than chosen by the author.
+#: An unread `self` or `cls` is not a defect and has no available fix.
+EXCLUDED_FROM_DEAD_STORES: frozenset[str] = frozenset({"_", "self", "cls"})
 
 State: TypeAlias = dict[str, set[Site | None]]
 
@@ -106,7 +119,9 @@ class Graph:
             key = next((scope[name] for scope in reversed(self.scopes) if name in scope), name)
         if kind != "use":
             self.locals.add(key)
-        site = Site(name, syntax.lineno, syntax.col_offset)
+        # ast.alias is the node type for an imported name, which is how an import
+        # binding is told apart from an ordinary assignment at the point of record.
+        site = Site(name, syntax.lineno, syntax.col_offset, isinstance(syntax, ast.alias))
         return {self.node(ends, Access(kind, key, site))}
 
     def expressions(self, expressions: Sequence[ast.AST | None], ends: Frontier) -> Frontier:
@@ -482,11 +497,39 @@ class Report:
 
     @property
     def dead_stores(self) -> set[Site]:
-        return {site for site, uses in self.chains.items() if not uses and site.name != "_"}
+        """Definitions that no path ever reads.
+
+        Three kinds of definition are excluded, because flagging them produces false
+        positives that train readers to ignore this report:
+
+        ``_``
+            The conventional throwaway name. Discarding is its purpose.
+
+        ``self`` / ``cls``
+            Bound by the method protocol, not by the author. A ``@classmethod``
+            validator that never touches ``cls`` is correct Python, not a defect, and
+            there is no edit that would silence the warning.
+
+        Imports
+            ``import x`` inside a function is frequently an existence probe or a
+            registration side effect -- ``_require_rdkit`` imports rdkit purely to turn
+            a later, more confusing failure into an early, clear one. Ruff's F401
+            already covers genuinely unused module-level imports, with the nuance to
+            tell the cases apart.
+        """
+        return {
+            site
+            for site, uses in self.chains.items()
+            if not uses and site.name not in EXCLUDED_FROM_DEAD_STORES and not site.is_import
+        }
 
     @property
     def all_defs_coverage(self) -> float:
-        tracked = {site for site in self.chains if site.name != "_"}
+        tracked = {
+            site
+            for site in self.chains
+            if site.name not in EXCLUDED_FROM_DEAD_STORES and not site.is_import
+        }
         return len(tracked - self.dead_stores) / len(tracked) if tracked else 1.0
 
     def as_json(self) -> dict[str, object]:
