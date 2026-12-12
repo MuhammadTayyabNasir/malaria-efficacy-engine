@@ -321,6 +321,15 @@ def _log_grouped(result: SplitResult, labels: pd.Series | Sequence[float] | None
         100 * result.largest_group_fraction,
         result.group_overlap,
     )
+    if result.grouping_is_degenerate:
+        logger.warning(
+            "  %s is DEGENERATE: one group holds %.1f%% of the data, so it occupies the "
+            "training fold and the held-out folds contain only small groups. The score "
+            "does not estimate performance on the whole dataset and must not be quoted "
+            "as a headline.",
+            result.strategy,
+            100 * result.largest_group_fraction,
+        )
     if labels is not None:
         balance = result.class_balance(np.asarray(labels, dtype=float))
         logger.info("  positive rate train/valid/test: %s", balance)

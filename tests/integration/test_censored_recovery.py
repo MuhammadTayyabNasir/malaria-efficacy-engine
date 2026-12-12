@@ -364,16 +364,67 @@ def test_report_accounts_for_every_input_row() -> None:
         {"source_record_id": "5", "molecule_id": "M5", "smiles": BENZANILIDE},
     ]
     clean, report = _clean(rows)
-    accounted = (
-        report.rows_out
-        + report.dropped_unparseable_smiles
-        + report.dropped_missing_potency
-        + report.dropped_out_of_range
-        + report.dropped_outside_mw_window
-        + report.dropped_censored_relation
-        + report.discarded_conflicting_duplicates
+    assert report.rows_unaccounted == 0, (
+        f"{report.rows_unaccounted} of {report.rows_in} rows left the pipeline with no "
+        f"rule naming their fate: {report.model_dump()}"
     )
-    assert accounted == report.rows_in, (
-        f"{report.rows_in} rows in but {accounted} accounted for: {report.model_dump()}"
+    assert len(clean) == 2
+
+
+def test_accounting_holds_when_rows_are_deduplicated() -> None:
+    """The identity must survive deduplication, which is where it used to break.
+
+    ``merged_duplicates`` and ``discarded_conflicting_duplicates`` count **groups**,
+    not rows, so summing them against ``rows_in`` leaves an unexplained remainder as
+    soon as any group holds more than one row.  The earlier version of the test above
+    passed only because its fixture happened to contain no duplicates at all -- it
+    asserted a true thing about a case that could not exercise the bug.
+
+    This fixture deliberately contains a merged group of three, a conflicting group of
+    two, a sub-window molecule and an unreadable structure, so every row-level counter
+    is non-zero at once.
+    """
+    rows: list[dict[str, object]] = [
+        # Three agreeing replicates: one survives, two are collapsed.
+        *[
+            {
+                "source_record_id": f"m{i}",
+                "molecule_id": "M1",
+                "smiles": PARACETAMOL,
+                "pchembl_value": value,
+            }
+            for i, value in enumerate([7.4, 7.5, 7.6], start=1)
+        ],
+        # Two replicates disagreeing by far more than max_duplicate_spread: the whole
+        # group is discarded, so both rows must be accounted for, not just the group.
+        {"source_record_id": "c1", "molecule_id": "M2", "smiles": CAFFEINE, "pchembl_value": 4.0},
+        {"source_record_id": "c2", "molecule_id": "M2", "smiles": CAFFEINE, "pchembl_value": 9.0},
+        # Below MW_MIN, so rule C5 drops it.
+        {"source_record_id": "w1", "molecule_id": "M3", "smiles": "CCO", "pchembl_value": 7.0},
+        # Unreadable structure.
+        {"source_record_id": "u1", "molecule_id": "M4", "smiles": "%%%", "pchembl_value": 7.0},
+        # A decisive bound, to keep the censored path live in the same run.
+        {
+            "source_record_id": "b1",
+            "molecule_id": "M5",
+            "smiles": IBUPROFEN,
+            "standard_relation": ">",
+            "standard_value": 50_000.0,
+        },
+    ]
+    clean, report = _clean(rows)
+
+    assert report.rows_in == len(rows)
+    assert report.merged_duplicates == 1, "one group of replicates was averaged"
+    assert report.rows_collapsed_by_dedup == 2, "two of its three rows were absorbed"
+    assert report.discarded_conflicting_duplicates == 1
+    assert report.rows_in_discarded_conflicting_groups == 2
+    assert report.dropped_outside_mw_window == 1
+    assert report.dropped_unparseable_smiles == 1
+
+    assert report.rows_unaccounted == 0, (
+        f"{report.rows_unaccounted} of {report.rows_in} rows unaccounted for: "
+        f"{report.model_dump()}"
     )
+    # Paracetamol (merged) and ibuprofen (from its bound) survive.
     assert len(clean) == 2

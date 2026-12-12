@@ -159,6 +159,31 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "quality" / "dfg_cove
             [],
             1.0,
         ),
+        # A lambda capture is a read, exactly as a nested def's capture is. Treating
+        # the two differently reported every captured name as a dead store, which is
+        # how `deficits` in dse.splits.grouped came to be flagged.
+        (
+            """
+        def f(items):
+            weights = [1, 2, 3]
+            return max(items, key=lambda i: weights[i])
+        """,
+            [],
+            [],
+            1.0,
+        ),
+        # The lambda's own parameter must shadow the outer binding, so the outer `i`
+        # really is dead here and must still be reported.
+        (
+            """
+        def f(items):
+            i = 99
+            return max(items, key=lambda i: i)
+        """,
+            [("i", 2)],
+            [],
+            0.5,
+        ),
     ],
 )
 def test_exact_dfg_findings(

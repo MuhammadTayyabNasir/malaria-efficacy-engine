@@ -59,6 +59,7 @@ from dse.contracts.schemas import (
 from dse.ingest.censoring import (
     CensoredOutcome,
     derive_censored_labels,
+    derive_exact_pchembl,
     summarise_outcomes,
 )
 
@@ -115,6 +116,21 @@ class CleaningConfig:
     pchembl_max: float = PCHEMBL_MAX
     max_duplicate_spread: float = DEFAULT_MAX_DUPLICATE_SPREAD
     censored_handling: CensoredHandling = CensoredHandling.LABEL
+    recover_exact_pchembl: bool = True
+    """Compute pChEMBL for exact measurements where ChEMBL left the field null.
+
+    On by default, because leaving it off discards 75% of the available records --
+    306,889 of 410,250 on the *P. falciparum* pull -- and that population is 10.9%
+    active against 63.7% in the subset ChEMBL happened to convert.  Excluding it is
+    what made the dataset look active-heavy.
+
+    The derivation is validated against ChEMBL's own arithmetic to within 0.0055 log
+    units; see :func:`dse.ingest.censoring.derive_exact_pchembl`.  Set it False to
+    reproduce the narrower, curated-only dataset for comparison -- the recovered rows
+    are mostly high-throughput ``Potency`` screens and change the dataset's character,
+    so both views are worth reporting.
+    """
+
     accept_approximate: bool = False
     """Whether ``~`` ("approximately") counts as a measurement.
 
@@ -261,7 +277,14 @@ def _resolve_measured(
     conflicting = (grouped["count"] > 1) & (spread > config.max_duplicate_spread)
     report.discarded_conflicting_duplicates = int(conflicting.sum())
     report.merged_duplicates = int(((grouped["count"] > 1) & ~conflicting).sum())
+    # Row-level figures too. The group counts above are what a reader wants, but they
+    # cannot be added to the drop counters, so on their own they leave rows_in with an
+    # unexplained remainder.
+    report.rows_in_discarded_conflicting_groups = int(grouped.loc[conflicting, "count"].sum())
     grouped = grouped[~conflicting]
+    # Rows folded into a surviving representative: everything in a kept group beyond
+    # the one row it emits.
+    report.rows_collapsed_by_dedup = int((grouped["count"] - 1).sum())
 
     if grouped.empty:
         return pd.DataFrame()
@@ -335,17 +358,72 @@ def _assay_provenance(frame: pd.DataFrame) -> pd.DataFrame:
     table has to remember which assays each compound was seen in.
     """
     keys = ["inchikey", "disease_key"]
-    if "assay_id" not in frame.columns:
-        index = frame.groupby(keys, sort=False).size().index
-        return pd.DataFrame(
-            {"primary_assay_id": None, "n_assays": 1},
-            index=index,
+    groups = frame.groupby(keys, sort=False)
+
+    if "assay_id" in frame.columns:
+        assays = groups["assay_id"]
+        primary = assays.agg(lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else None)
+        n_assays = assays.nunique().clip(lower=1).astype(int)
+    else:
+        primary = pd.Series(None, index=groups.size().index, dtype="object")
+        n_assays = pd.Series(1, index=groups.size().index, dtype="int64")
+
+    # True when ANY contributing measurement had its potency derived rather than
+    # supplied by ChEMBL.  "Any" rather than "all" because the useful question
+    # downstream is whether a molecule depends on derived data at all, which is what
+    # a curated-only comparison needs to exclude on.
+    if "potency_derived" in frame.columns:
+        derived = groups["potency_derived"].any()
+    else:
+        derived = pd.Series(False, index=groups.size().index, dtype="bool")
+
+    # Modal endpoint, so screening endpoints can be separated from curated ones.
+    if "standard_type" in frame.columns:
+        endpoint = groups["standard_type"].agg(
+            lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else None
         )
-    grouped = frame.groupby(keys, sort=False)["assay_id"]
-    modal = grouped.agg(lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else None)
+    else:
+        endpoint = pd.Series(None, index=groups.size().index, dtype="object")
+
     return pd.DataFrame(
-        {"primary_assay_id": modal, "n_assays": grouped.nunique().clip(lower=1).astype(int)}
+        {
+            "primary_assay_id": primary,
+            "n_assays": n_assays,
+            "potency_derived": derived.astype(bool),
+            "standard_type": endpoint,
+        }
     )
+
+
+def _recover_exact_potency(
+    frame: pd.DataFrame, *, config: CleaningConfig, report: CleaningReport
+) -> pd.DataFrame:
+    """Rule C0: fill in pChEMBL for exact measurements ChEMBL left un-converted.
+
+    Runs before every other rule so that nothing downstream can tell a derived
+    potency from a supplied one -- which is the point, since the derivation is
+    ChEMBL's own arithmetic (agreement within 0.0055 log units over 81,387 records
+    where both exist).  The provenance is still recorded per row, because the
+    recovered population is a different experimental regime and any result that pools
+    it should be reported beside one that does not.
+    """
+    derived = (
+        derive_exact_pchembl(frame, pchembl_min=config.pchembl_min, pchembl_max=config.pchembl_max)
+        if config.recover_exact_pchembl
+        else pd.Series(np.nan, index=frame.index, dtype="float64")
+    )
+    fill = frame["pchembl_value"].isna() & derived.notna()
+    report.pchembl_derived_from_value = int(fill.sum())
+    report.pchembl_derivation_unavailable = int((frame["pchembl_value"].isna() & ~fill).sum())
+    frame["potency_derived"] = fill
+    frame.loc[fill, "pchembl_value"] = derived[fill]
+    if report.pchembl_derived_from_value:
+        logger.info(
+            "Derived pChEMBL for %d rows ChEMBL left null; %d rows still have no potency",
+            report.pchembl_derived_from_value,
+            report.pchembl_derivation_unavailable,
+        )
+    return frame
 
 
 def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can empty the frame
@@ -367,6 +445,8 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
         return _empty_clean_frame(), report
 
     frame = raw.copy()
+
+    frame = _recover_exact_potency(frame, config=config, report=report)
 
     # --- C3: interpret censored relations ---------------------------------------
     verdicts = derive_censored_labels(
@@ -412,7 +492,9 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
     in_range = ~has_potency | frame["pchembl_value"].between(config.pchembl_min, config.pchembl_max)
     report.dropped_out_of_range = int((~in_range).sum())
     frame = frame[in_range]
-    has_potency = has_potency[in_range]
+    # No need to re-slice has_potency here: _standardise_frame drops further rows, so
+    # it is recomputed from the surviving frame below. The data-flow analyser caught
+    # this slice as a dead store, which it was.
 
     if frame.empty:
         return _empty_clean_frame(), report
@@ -457,6 +539,8 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
             "is_censored": resolved["is_censored"].to_numpy(),
             "primary_assay_id": provenance["primary_assay_id"].to_numpy(),
             "n_assays": provenance["n_assays"].to_numpy(),
+            "potency_derived": provenance["potency_derived"].to_numpy(),
+            "standard_type": provenance["standard_type"].to_numpy(),
         }
     )
 
@@ -525,6 +609,8 @@ def _empty_clean_frame() -> pd.DataFrame:
             "is_censored": pd.Series(dtype="bool"),
             "primary_assay_id": pd.Series(dtype="object"),
             "n_assays": pd.Series(dtype="int64"),
+            "potency_derived": pd.Series(dtype="bool"),
+            "standard_type": pd.Series(dtype="object"),
         }
     )
 

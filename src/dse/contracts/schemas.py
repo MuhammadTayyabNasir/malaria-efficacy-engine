@@ -205,6 +205,23 @@ class CleanBioactivitySchema(pa.DataFrameModel):
     is_censored: Series[bool] = pa.Field(nullable=False)
     primary_assay_id: Series[str] = pa.Field(nullable=True)
     n_assays: Series[int] = pa.Field(ge=1, nullable=False)
+    potency_derived: Series[bool] = pa.Field(nullable=False)
+    """True when the point potency was computed from ``standard_value`` rather than
+    taken from ChEMBL's own ``pchembl_value``.
+
+    Kept per row because the two populations are not interchangeable in character:
+    derived rows are overwhelmingly high-throughput ``Potency`` screens, while
+    ChEMBL-supplied rows skew to curated IC50 literature.  The arithmetic agrees to
+    within 0.0055 log units, so this is not a quality flag -- it is a provenance flag,
+    and any result that pools them should be reported alongside one that does not.
+    """
+
+    standard_type: Series[str] = pa.Field(nullable=True)
+    """The endpoint the measurement came from (IC50, EC50, Potency, Ki, ...).
+
+    Needed downstream to separate screening endpoints from curated ones; phase 1 had
+    no way to do that because the column never reached the clean table.
+    """
 
     class Config:
         strict = "filter"
@@ -409,7 +426,32 @@ class CleaningReport(BaseModel):
     dropped_outside_mw_window: int = Field(default=0, ge=0)
     dropped_censored_relation: int = Field(default=0, ge=0)
     merged_duplicates: int = Field(default=0, ge=0)
+    """Replicate **groups** averaged into one row. A group count, not a row count."""
+
     discarded_conflicting_duplicates: int = Field(default=0, ge=0)
+    """Replicate **groups** discarded for disagreeing. A group count, not a row count."""
+
+    # The two fields above count groups, which is what a reader wants to know but
+    # cannot be added to the drop counters: a single merged group may absorb twenty
+    # rows. Without the row-level figures below, rows_in minus every drop left an
+    # unexplained remainder (42,348 rows on the phase-2 pull), so the stage could not
+    # actually prove it had lost nothing silently. These two close the identity.
+    rows_collapsed_by_dedup: int = Field(default=0, ge=0)
+    """Rows absorbed into a surviving representative row by deduplication."""
+
+    rows_in_discarded_conflicting_groups: int = Field(default=0, ge=0)
+    """Rows belonging to groups thrown out whole for internal disagreement."""
+
+    # --- exact-potency recovery (phase 2b) --------------------------------------
+    # ChEMBL leaves pchembl_value null for most high-throughput Potency readouts even
+    # when standard_value holds a usable nanomolar concentration.  On the full pull
+    # that is 306,889 records -- 75% of the data and the largest selection bias here,
+    # an order of magnitude bigger than the censored-record problem.
+    pchembl_derived_from_value: int = Field(default=0, ge=0)
+    """Rows whose point potency was computed from ``standard_value``."""
+
+    pchembl_derivation_unavailable: int = Field(default=0, ge=0)
+    """Rows with no ``pchembl_value`` that could not be derived either."""
 
     # --- censored-record recovery (phase 2) -------------------------------------
     # Phase 1's largest threat to external validity was that every censored record
@@ -432,7 +474,36 @@ class CleaningReport(BaseModel):
     def _rows_balance(self) -> CleaningReport:
         if self.rows_out > self.rows_in:
             raise ValueError("rows_out cannot exceed rows_in")
+        if self.accounted_rows > self.rows_in:
+            raise ValueError(
+                f"accounted rows {self.accounted_rows} exceed rows_in {self.rows_in}: "
+                "a row has been counted under more than one rule"
+            )
         return self
+
+    @property
+    def accounted_rows(self) -> int:
+        """Every input row this report can name an outcome for.
+
+        Should equal :attr:`rows_in` exactly.  A shortfall means some rows left the
+        pipeline without a rule claiming them, which is precisely the silent bias this
+        report exists to prevent.
+        """
+        return (
+            self.rows_out
+            + self.dropped_unparseable_smiles
+            + self.dropped_missing_potency
+            + self.dropped_out_of_range
+            + self.dropped_outside_mw_window
+            + self.dropped_censored_relation
+            + self.rows_collapsed_by_dedup
+            + self.rows_in_discarded_conflicting_groups
+        )
+
+    @property
+    def rows_unaccounted(self) -> int:
+        """Input rows with no rule naming their fate.  Must be zero."""
+        return self.rows_in - self.accounted_rows
 
     @property
     def retention_rate(self) -> float:

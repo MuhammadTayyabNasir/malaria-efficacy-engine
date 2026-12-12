@@ -66,7 +66,7 @@ class Targets:
 class Graph:
     """Lower structured statements to a graph with separate normal and abrupt edges."""
 
-    def __init__(self, function: Function) -> None:
+    def __init__(self, function: Function | ast.Lambda) -> None:
         self.nodes: list[Node] = [Node()]
         self.locals: set[str] = set()
         self.external: set[str] = set()
@@ -82,7 +82,15 @@ class Graph:
         ends = {0}
         for arg in parameters:
             ends = self.access("define", arg.arg, arg, ends)
-        self.connect(self.block(function.body, ends, targets), stop)
+        # A lambda's body is one expression, not a statement list.  Wrapping it in a
+        # Return lets the identical machinery analyse it, so lambda captures and
+        # nested-def captures cannot drift apart.
+        body = (
+            [ast.copy_location(ast.Return(value=function.body), function)]
+            if isinstance(function, ast.Lambda)
+            else function.body
+        )
+        self.connect(self.block(body, ends, targets), stop)
 
     def free_reads(self) -> set[str]:
         local_keys = self.locals - self.external
@@ -154,8 +162,26 @@ class Graph:
                 return exits
             case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
                 return self.comprehension(expression, ends)
-            case ast.Lambda(args=args):
-                return self.expressions([*args.defaults, *args.kw_defaults], ends)
+            case ast.Lambda() as closure:
+                # Defaults are evaluated where the lambda is written.
+                ends = self.expressions([*closure.args.defaults, *closure.args.kw_defaults], ends)
+                # Every name the body captures is a genuine read of the enclosing
+                # binding: the closure holds a reference to it.  Not counting them
+                # reported each captured variable as a dead store -- the very
+                # inconsistency a nested `def` already avoids through `captures`.
+                #
+                # A lambda has no name to hang a deferred capture on, and in practice
+                # it is consumed where it is written (``key=``, ``map``, ``filter``).
+                # So the reads are attributed here.  For a lambda that is stored and
+                # never called this over-counts a read and so loses a true-positive
+                # dead store; reporting a live variable as dead is the worse error of
+                # the two, because it drives someone to delete working code.
+                # Named `captured`, not `key`: the ast.Dict branch below binds `key`
+                # to an `ast.expr`, and reusing one name for two types in the same
+                # function makes this very analyser's job harder as well as mypy's.
+                for captured in sorted(Graph(closure).free_reads()):
+                    ends = self.access("use", captured, closure, ends)
+                return ends
             case ast.Dict(keys=keys, values=values):
                 for key, value in zip(keys, values, strict=True):
                     ends = self.expressions([key, value], ends)

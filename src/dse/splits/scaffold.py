@@ -100,6 +100,21 @@ class SplitResult:
     infeasible -- which is a finding about the data, not a bug.
     """
 
+    @property
+    def grouping_is_degenerate(self) -> bool:
+        """True when one group is so large that the held-out folds are only leftovers.
+
+        A split can respect its grouping perfectly and still be uninformative.  If a
+        single group holds more than half the data it must land in the training fold,
+        and the test fold is then built entirely from the small groups -- which differ
+        systematically from the large ones, so the score does not estimate performance
+        on the dataset as a whole.
+
+        Reported rather than raised: it is a true property of the data, and the right
+        response is to say so beside the number rather than suppress either.
+        """
+        return self.largest_group_fraction > 0.5
+
     def __post_init__(self) -> None:
         sizes = [len(self.train_idx), len(self.valid_idx), len(self.test_idx)]
         if any(s < 0 for s in sizes):

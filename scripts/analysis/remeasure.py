@@ -59,8 +59,19 @@ MIN_ASSAY_RECORDS = 50
 
 
 def normalise_snapshot(raw: pd.DataFrame) -> pd.DataFrame:
-    """Map ChEMBL's own column names onto the project's raw contract."""
+    """Map ChEMBL's own column names onto the project's raw contract.
+
+    Accepts either shape.  The phase-1 snapshot carries ChEMBL's own column names
+    because the reconnaissance kernel saved the API payload verbatim; the phase-2
+    acquisition was written through ``fetch_bioactivity`` and so is already under the
+    contract.  Detecting which saves a conversion step and, more importantly, stops the
+    two snapshots needing two different entry points.
+    """
     from dse.contracts.schemas import RawBioactivitySchema
+
+    if "smiles" in raw.columns and "source_record_id" in raw.columns:
+        log.info("input is already under the raw contract; validating as-is")
+        return RawBioactivitySchema.validate(raw.reset_index(drop=True))
 
     frame = pd.DataFrame(
         {
@@ -153,9 +164,7 @@ def fingerprints(smiles: list[str]) -> np.ndarray:
         mol = Chem.MolFromSmiles(smi)
         if mol is None:
             continue
-        out[row] = np.frombuffer(
-            generator.GetFingerprintAsNumPy(mol).astype(np.uint8).tobytes(), dtype=np.uint8
-        )
+        out[row] = generator.GetFingerprintAsNumPy(mol)
     return out
 
 
@@ -244,7 +253,7 @@ def build_splits(clean: pd.DataFrame, scaffolds: list[str]) -> Splits:
     for name, extra in (("assay_group", None), ("scaffold_assay_group", scaffolds)):
         components = assay_components(assays, extra_keys=extra)
         try:
-            result = grouped_split(components, fractions=(0.8, 0.1, 0.1), seed=SEED)
+            result = grouped_split(components, fractions=(0.8, 0.1, 0.1), seed=SEED, strategy=name)
         except InfeasibleGroupingError as exc:
             log.warning("  %s: INFEASIBLE -- %s", name, exc)
             continue
@@ -271,6 +280,22 @@ def main() -> int:  # noqa: PLR0915 - a measurement script reads better as one n
         action="store_true",
         help="data measurements only; skips the random forest, which dominates runtime",
     )
+    parser.add_argument(
+        "--no-recover-exact",
+        action="store_true",
+        help=(
+            "reproduce the curated-only dataset by not deriving pChEMBL from "
+            "standard_value; this is what phase 1 effectively did"
+        ),
+    )
+    parser.add_argument(
+        "--curated-endpoints-only",
+        action="store_true",
+        help=(
+            "keep only curated endpoints (drop standard_type=Potency), to separate "
+            "the HTS screening regime from the literature one"
+        ),
+    )
     args = parser.parse_args()
 
     from dse.features.molecular import murcko_scaffold
@@ -289,9 +314,18 @@ def main() -> int:  # noqa: PLR0915 - a measurement script reads better as one n
 
     # --- cleaning, with everything attributed -----------------------------------
     log.info("cleaning ...")
-    clean, report = clean_bioactivity(
-        frame, disease_key="malaria_pf", config=CleaningConfig(activity_threshold=THRESHOLD)
+    if args.curated_endpoints_only and "standard_type" in frame.columns:
+        before = len(frame)
+        frame = frame[frame["standard_type"] != "Potency"].reset_index(drop=True)
+        log.info("curated endpoints only: %d -> %d records", before, len(frame))
+        results["curated_endpoints_only"] = True
+
+    config = CleaningConfig(
+        activity_threshold=THRESHOLD,
+        recover_exact_pchembl=not args.no_recover_exact,
     )
+    results["recover_exact_pchembl"] = config.recover_exact_pchembl
+    clean, report = clean_bioactivity(frame, disease_key="malaria_pf", config=config)
     results["cleaning_report"] = report.model_dump()
     results["retention_rate"] = report.retention_rate
     log.info(
@@ -300,6 +334,36 @@ def main() -> int:  # noqa: PLR0915 - a measurement script reads better as one n
         report.rows_in,
         100 * report.retention_rate,
     )
+
+    results["rows_unaccounted"] = report.rows_unaccounted
+    if report.rows_unaccounted:
+        log.warning(
+            "%d of %d rows left the pipeline with no rule naming them",
+            report.rows_unaccounted,
+            report.rows_in,
+        )
+    if "potency_derived" in clean.columns:
+        derived_mask = clean["potency_derived"].astype(bool)
+        results["potency_provenance"] = {
+            "molecules_total": len(clean),
+            "molecules_with_derived_potency": int(derived_mask.sum()),
+            "molecules_from_chembl_pchembl": int((~derived_mask).sum()),
+            "positive_rate_derived": (
+                float(clean.loc[derived_mask, "activity_label"].mean())
+                if int(derived_mask.sum())
+                else None
+            ),
+            "positive_rate_supplied": (
+                float(clean.loc[~derived_mask, "activity_label"].mean())
+                if int((~derived_mask).sum())
+                else None
+            ),
+        }
+        log.info("potency provenance: %s", results["potency_provenance"])
+    if "standard_type" in clean.columns:
+        results["endpoint_mix"] = {
+            str(k): int(v) for k, v in clean["standard_type"].value_counts().head(10).items()
+        }
 
     results["class_balance"] = {
         "n": len(clean),
@@ -313,8 +377,19 @@ def main() -> int:  # noqa: PLR0915 - a measurement script reads better as one n
 
     # --- scaffolds, now that they can actually be computed -----------------------
     log.info("computing scaffolds for %d molecules ...", len(clean))
-    scaffolds = [murcko_scaffold(s) or "" for s in clean["canonical_smiles"]]
-    failures = sum(1 for smi in clean["canonical_smiles"] if murcko_scaffold(smi) is None)
+    # murcko_scaffold returns "" for a genuinely acyclic molecule and None when the
+    # computation failed. The splitter treats "" as the acyclic sentinel and gives such
+    # molecules their own group, so collapsing None into "" would quietly turn a
+    # failure into a leak-free singleton. Compute once, and keep the two apart.
+    computed = [murcko_scaffold(s) for s in clean["canonical_smiles"]]
+    failures = sum(1 for s in computed if s is None)
+    if failures:
+        log.warning(
+            "%d scaffolds could not be computed; they are NOT pooled with acyclic "
+            "molecules, which would have hidden them",
+            failures,
+        )
+    scaffolds = [s if s is not None else "" for s in computed]
     sizes = pd.Series(scaffolds).value_counts()
     results["scaffolds"] = {
         "n_molecules": len(clean),
