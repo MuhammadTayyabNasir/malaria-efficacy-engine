@@ -463,6 +463,9 @@ class CleaningReport(BaseModel):
     censored_labelled_active: int = Field(default=0, ge=0)
     censored_indeterminate: int = Field(default=0, ge=0)
     censored_unconvertible_units: int = Field(default=0, ge=0)
+    censored_mass_bounds_recovered: int = Field(default=0, ge=0)
+    """Rows whose concentration bound was converted using the standardised molecular weight."""
+
     censored_malformed: int = Field(default=0, ge=0)
     censored_out_of_range: int = Field(default=0, ge=0)
     censored_approximate: int = Field(default=0, ge=0)

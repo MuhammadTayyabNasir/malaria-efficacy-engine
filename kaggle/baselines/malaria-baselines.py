@@ -100,7 +100,7 @@ def persist() -> None:
 
 log.info("installing the project library from %s@%s ...", REPO, BRANCH)
 started = time.time()
-subprocess.run(
+subprocess.run(  # noqa: S603 - fixed argv, no shell
     [sys.executable, "-m", "pip", "install", "-q", f"git+{REPO}@{BRANCH}"],
     check=True,
 )

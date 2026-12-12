@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
@@ -62,9 +63,6 @@ from dse.contracts.schemas import PCHEMBL_MAX, PCHEMBL_MIN
 logger = logging.getLogger(__name__)
 
 #: Concentration units ChEMBL reports for potency, as a multiplier to molar.
-#: Mass-per-volume units ("ug.mL-1") are deliberately absent: converting them needs a
-#: molecular weight, and silently assuming one would invent a potency.  They are
-#: counted as unconvertible instead.
 UNIT_TO_MOLAR: Final[dict[str, float]] = {
     "M": 1e0,
     "mM": 1e-3,
@@ -75,6 +73,9 @@ UNIT_TO_MOLAR: Final[dict[str, float]] = {
     "pM": 1e-12,
     "fM": 1e-15,
 }
+
+#: ChEMBL's mass concentration unit, which requires a molecular weight to convert.
+MASS_CONCENTRATION_UNIT: Final[str] = "ug.mL-1"
 
 #: Relations that bound potency from above (the compound is *weaker* than the bound).
 UPPER_BOUND_RELATIONS: Final[frozenset[str]] = frozenset({">", ">=", ">>"})
@@ -103,7 +104,7 @@ class CensoredOutcome(StrEnum):
     """The bound straddles the threshold, so no label follows from it."""
 
     UNCONVERTIBLE_UNITS = "unconvertible_units"
-    """Units are absent or not a molar concentration (e.g. ug.mL-1)."""
+    """Units are absent or a concentration bound cannot be converted from them."""
 
     NOT_CENSORED = "not_censored"
     """Relation is ``=`` or missing; this record is not censored at all."""
@@ -150,17 +151,31 @@ def _column(frame: pd.DataFrame, name: str) -> list[Any]:
     return [None if pd.isna(v) else v for v in frame[name]]
 
 
-def bound_to_pchembl(value: float | None, units: str | None) -> float | None:
+def _mass_bound_to_pchembl(value: float, molecular_weight: float | None) -> float | None:
+    """Convert micrograms per millilitre using molecular weight in grams per mole."""
+    if molecular_weight is None or not math.isfinite(molecular_weight) or molecular_weight <= 0.0:
+        return None
+    molar = value * 1e-3 / molecular_weight
+    if 0.0 < molar < math.inf:
+        return -math.log10(molar)
+    # Evaluate in log space when the ratio is extreme to avoid overflow or underflow.
+    return 3.0 + math.log10(molecular_weight) - math.log10(value)
+
+
+def bound_to_pchembl(
+    value: float | None, units: str | None, *, molecular_weight: float | None = None
+) -> float | None:
     """Convert a concentration bound to the pChEMBL scale.
 
-    Returns ``None`` when the units are not a molar concentration or the value cannot
-    be logged (missing, zero, negative or non-finite).  A zero concentration is not a
-    very small one: it is a data error, and ``-log10(0)`` is not a number.
+    Mass concentration requires the standardised molecule's weight in grams per mole.
+    Returns ``None`` when the units cannot be converted or the value cannot be logged
+    (missing, zero, negative or non-finite).
     """
     if value is None or units is None:
         return None
-    factor = UNIT_TO_MOLAR.get(str(units).strip())
-    if factor is None:
+    unit = str(units).strip()
+    factor = UNIT_TO_MOLAR.get(unit)
+    if factor is None and (unit != MASS_CONCENTRATION_UNIT or molecular_weight is None):
         return None
     try:
         numeric = float(value)
@@ -168,6 +183,8 @@ def bound_to_pchembl(value: float | None, units: str | None) -> float | None:
         return None
     if not math.isfinite(numeric) or numeric <= 0.0:
         return None
+    if factor is None:
+        return _mass_bound_to_pchembl(numeric, molecular_weight)
     return -math.log10(numeric * factor)
 
 
@@ -177,6 +194,7 @@ def classify_censored(  # noqa: PLR0911 - one return per CensoredOutcome, by des
     units: str | None,
     *,
     threshold: float,
+    molecular_weight: float | None = None,
     pchembl_min: float = PCHEMBL_MIN,
     pchembl_max: float = PCHEMBL_MAX,
 ) -> CensoredLabel:
@@ -196,7 +214,7 @@ def classify_censored(  # noqa: PLR0911 - one return per CensoredOutcome, by des
     if not (is_upper or is_lower):
         return CensoredLabel(CensoredOutcome.NOT_CENSORED, None, None, None)
 
-    pbound = bound_to_pchembl(value, units)
+    pbound = bound_to_pchembl(value, units, molecular_weight=molecular_weight)
     if pbound is None:
         # Distinguish "units I cannot convert" from "number I cannot log", because the
         # first is a coverage gap in this table and the second is an upstream defect.
@@ -231,6 +249,7 @@ def derive_censored_labels(
     frame: pd.DataFrame,
     *,
     threshold: float,
+    molecular_weights: Sequence[float | None] | None = None,
     pchembl_min: float = PCHEMBL_MIN,
     pchembl_max: float = PCHEMBL_MAX,
 ) -> pd.DataFrame:
@@ -241,6 +260,8 @@ def derive_censored_labels(
     joined straight back on.  Rows that are not censored come back as
     :attr:`CensoredOutcome.NOT_CENSORED` rather than being dropped, so the caller can
     account for all of them.
+
+    Optional ``molecular_weights`` are standardised structure weights in frame row order.
     """
     if frame.empty:
         return pd.DataFrame(
@@ -261,6 +282,7 @@ def derive_censored_labels(
     relations = _column(frame, "standard_relation")
     values = _column(frame, "standard_value")
     units = _column(frame, "standard_units")
+    weights = [None] * len(frame) if molecular_weights is None else molecular_weights
 
     verdicts = [
         classify_censored(
@@ -268,10 +290,13 @@ def derive_censored_labels(
             row_value,
             row_units,
             threshold=threshold,
+            molecular_weight=weight,
             pchembl_min=pchembl_min,
             pchembl_max=pchembl_max,
         )
-        for row_relation, row_value, row_units in zip(relations, values, units, strict=True)
+        for row_relation, row_value, row_units, weight in zip(
+            relations, values, units, weights, strict=True
+        )
     ]
     return pd.DataFrame(
         {

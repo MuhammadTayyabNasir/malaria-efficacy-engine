@@ -153,8 +153,22 @@ def test_indeterminate_bounds_are_dropped_not_assumed_inactive() -> None:
     assert report.dropped_censored_relation == 1
 
 
-def test_mass_concentration_units_are_counted_not_converted() -> None:
-    """ug.mL-1 needs a molecular weight; assuming one would fabricate a potency."""
+def test_mass_concentration_bounds_are_converted_using_the_real_weight() -> None:
+    """ug.mL-1 is convertible once a genuine molecular weight is available.
+
+    This test previously asserted the opposite, and was right to at the time: the
+    docstring read "assuming one would fabricate a potency", because no weight reached
+    the censoring stage and inventing one would have manufactured data.  The weight now
+    comes from the standardised, salt-stripped structure that cleaning already computes,
+    so the conversion is arithmetic on a measured quantity rather than an assumption.
+
+    The distinction being pinned is therefore *which* weight. ChEMBL's payload also
+    carries a molecular weight, and it is the wrong one: it describes the salt form,
+    while cleaning strips salts, so the two disagree for exactly the charged species
+    that dominate this population. A silent switch to the payload value would still
+    pass a test that only checked "a number came out", which is why the expected
+    pChEMBL below is asserted against paracetamol's own standardised mass.
+    """
     clean, report = _clean(
         [
             {
@@ -167,8 +181,40 @@ def test_mass_concentration_units_are_counted_not_converted() -> None:
             }
         ]
     )
+    assert report.censored_unconvertible_units == 0
+    assert report.censored_mass_bounds_recovered == 1
+
+    # Paracetamol is 151.16 g/mol, so 10 ug/mL = 1e-2 / 151.16 = 6.616e-5 M,
+    # giving pChEMBL 4.18 -- comfortably inactive at the 6.0 cut, so the bound is
+    # decisive and the molecule is kept with a label rather than discarded.
+    assert len(clean) == 1
+    assert clean.iloc[0]["activity_label"] == 0
+    assert clean.iloc[0]["pchembl_bound"] == pytest.approx(4.18, abs=0.01)
+    assert report.rows_unaccounted == 0
+
+
+def test_per_well_units_remain_unconvertible() -> None:
+    """A per-well dose needs the assay volume, which no amount of chemistry supplies.
+
+    Kept as a separate test so that extending unit coverage never quietly turns these
+    into converted values. 13 of the 14 records that stayed unconvertible on the full
+    pull are this case, and they are genuinely unrecoverable, not merely unimplemented.
+    """
+    clean, report = _clean(
+        [
+            {
+                "source_record_id": "1",
+                "molecule_id": "M1",
+                "smiles": PARACETAMOL,
+                "standard_relation": ">",
+                "standard_value": 10.0,
+                "standard_units": "ug well-1",
+            }
+        ]
+    )
     assert clean.empty
     assert report.censored_unconvertible_units == 1
+    assert report.censored_mass_bounds_recovered == 0
 
 
 # --------------------------------------------------------------------------------------

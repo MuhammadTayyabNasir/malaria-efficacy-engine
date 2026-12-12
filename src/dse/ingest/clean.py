@@ -57,6 +57,9 @@ from dse.contracts.schemas import (
     LabelSource,
 )
 from dse.ingest.censoring import (
+    LOWER_BOUND_RELATIONS,
+    MASS_CONCENTRATION_UNIT,
+    UPPER_BOUND_RELATIONS,
     CensoredOutcome,
     derive_censored_labels,
     derive_exact_pchembl,
@@ -73,6 +76,7 @@ logger = logging.getLogger(__name__)
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
 BoolArray = npt.NDArray[np.bool_]
+StandardisedMolecules = dict[str, tuple[str, str, float] | None]
 
 
 #: Relations that denote a bounded, not an exact, measurement.
@@ -222,19 +226,66 @@ def _record_censoring_counts(report: CleaningReport, verdicts: pd.DataFrame) -> 
     )
 
 
+def _standardise_smiles(
+    smiles: pd.Series, *, strip_salts: bool, lookup: StandardisedMolecules
+) -> None:
+    """Cache standardisation for each distinct structure needed by cleaning."""
+    for smiles_text in smiles.dropna().astype(str).unique():
+        if smiles_text not in lookup:
+            lookup[smiles_text] = standardise_molecule(smiles_text, strip_salts=strip_salts)
+
+
+def _classify_bounds(
+    frame: pd.DataFrame,
+    *,
+    config: CleaningConfig,
+    report: CleaningReport,
+    lookup: StandardisedMolecules,
+) -> pd.DataFrame:
+    """Supply structure-derived weights for mass bounds before applying the potency filters."""
+    weights = None
+    mass_bounds = None
+    if {"smiles", "standard_units", "standard_relation"}.issubset(frame.columns):
+        mass_bounds = frame["standard_units"].astype(str).str.strip().eq(MASS_CONCENTRATION_UNIT)
+        mass_bounds &= (
+            frame["standard_relation"]
+            .astype(str)
+            .str.strip()
+            .isin(UPPER_BOUND_RELATIONS | LOWER_BOUND_RELATIONS)
+        )
+        if mass_bounds.any():
+            smiles = frame["smiles"].where(mass_bounds)
+            _standardise_smiles(smiles, strip_salts=config.strip_salts, lookup=lookup)
+            weights = [
+                None if (molecule := lookup.get(str(value))) is None else molecule[2]
+                for value in smiles
+            ]
+
+    verdicts = derive_censored_labels(
+        frame,
+        threshold=config.activity_threshold,
+        molecular_weights=weights,
+        pchembl_min=config.pchembl_min,
+        pchembl_max=config.pchembl_max,
+    )
+    if mass_bounds is not None:
+        report.censored_mass_bounds_recovered = int(
+            (mass_bounds & verdicts["pchembl_bound"].notna()).sum()
+        )
+    _record_censoring_counts(report, verdicts)
+    return verdicts
+
+
 def _standardise_frame(
-    frame: pd.DataFrame, *, disease_key: str, config: CleaningConfig, report: CleaningReport
+    frame: pd.DataFrame,
+    *,
+    disease_key: str,
+    config: CleaningConfig,
+    report: CleaningReport,
+    lookup: StandardisedMolecules,
 ) -> pd.DataFrame:
     """Apply C1, C2 and C5 to whatever rows survived the potency rules."""
-    # Standardise each distinct SMILES once, not once per row.  On the malaria pull
-    # this is roughly a fivefold saving and it keeps the stage inside a coffee break.
-    unique_smiles = frame["smiles"].dropna().unique()
-    logger.info("Standardising %d unique structures from %d rows", len(unique_smiles), len(frame))
-    lookup: dict[str, tuple[str, str, float]] = {}
-    for smi in unique_smiles:
-        result = standardise_molecule(str(smi), strip_salts=config.strip_salts)
-        if result is not None:
-            lookup[str(smi)] = result
+    _standardise_smiles(frame["smiles"], strip_salts=config.strip_salts, lookup=lookup)
 
     parsed = frame["smiles"].map(lambda s: lookup.get(str(s)) if pd.notna(s) else None)
     unparseable = parsed.isna()
@@ -303,7 +354,9 @@ def _resolve_measured(
     )
 
 
-def _resolve_censored(frame: pd.DataFrame, *, report: CleaningReport) -> pd.DataFrame:
+def _resolve_censored(
+    frame: pd.DataFrame, *, measured: pd.DataFrame, report: CleaningReport
+) -> pd.DataFrame:
     """Collapse decisive bounds to one row per (inchikey, disease_key).
 
     A molecule can carry several bounds.  When they all point the same way the
@@ -317,19 +370,33 @@ def _resolve_censored(frame: pd.DataFrame, *, report: CleaningReport) -> pd.Data
         return pd.DataFrame()
 
     keys = ["inchikey", "disease_key"]
-    agg = frame.groupby(keys, sort=False).agg(
-        label_nunique=("censored_label", "nunique"),
-        activity_label=("censored_label", "first"),
-        n_measurements=("censored_label", "size"),
-        min_bound=("pchembl_bound", "min"),
-        max_bound=("pchembl_bound", "max"),
+    agg = (
+        frame.assign(bound_only=frame["pchembl_value"].isna())
+        .groupby(keys, sort=False)
+        .agg(
+            label_nunique=("censored_label", "nunique"),
+            activity_label=("censored_label", "first"),
+            n_measurements=("censored_label", "size"),
+            min_bound=("pchembl_bound", "min"),
+            max_bound=("pchembl_bound", "max"),
+            bound_only_rows=("bound_only", "sum"),
+        )
     )
 
     conflicting = agg["label_nunique"] > 1
     report.censored_conflicting_bounds = int(conflicting.sum())
+    report.rows_in_discarded_conflicting_groups += int(
+        agg.loc[conflicting, "bound_only_rows"].sum()
+    )
     agg = agg[~conflicting]
     if agg.empty:
         return pd.DataFrame()
+
+    # Point measurements were already accounted for. Each censored-only resolution
+    # emits one representative, even if all its measurements had conflicting points.
+    collapsed = agg["bound_only_rows"] - (~agg.index.isin(measured.index)).astype(int)
+    report.rows_collapsed_by_dedup += int(collapsed.clip(lower=0).sum())
+    report.rows_in_discarded_conflicting_groups -= int((collapsed < 0).sum())
 
     inactive = agg["activity_label"] == 0
     # Upper bounds (inactive) bind at their minimum; lower bounds at their maximum.
@@ -449,14 +516,9 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
     frame = _recover_exact_potency(frame, config=config, report=report)
 
     # --- C3: interpret censored relations ---------------------------------------
-    verdicts = derive_censored_labels(
-        frame,
-        threshold=config.activity_threshold,
-        pchembl_min=config.pchembl_min,
-        pchembl_max=config.pchembl_max,
-    )
-    _record_censoring_counts(report, verdicts)
-    frame = frame.join(verdicts)
+    lookup: StandardisedMolecules = {}
+    verdicts = _classify_bounds(frame, config=config, report=report, lookup=lookup)
+    frame[verdicts.columns] = verdicts
 
     is_censored_row = frame["censored_outcome"] != str(CensoredOutcome.NOT_CENSORED)
     usable_bound = frame["censored_label"].notna()
@@ -500,7 +562,9 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
         return _empty_clean_frame(), report
 
     # --- C1 + C2 + C5 ------------------------------------------------------------
-    frame = _standardise_frame(frame, disease_key=disease_key, config=config, report=report)
+    frame = _standardise_frame(
+        frame, disease_key=disease_key, config=config, report=report, lookup=lookup
+    )
     if frame.empty:
         return _empty_clean_frame(), report
 
@@ -510,7 +574,9 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
 
     # --- C6 + C7 -----------------------------------------------------------------
     measured = _resolve_measured(frame[has_potency], config=config, report=report)
-    censored = _resolve_censored(frame[frame["censored_label"].notna()], report=report)
+    censored = _resolve_censored(
+        frame[frame["censored_label"].notna()], measured=measured, report=report
+    )
 
     resolved = _combine_resolutions(measured, censored, report=report)
     if resolved.empty:
