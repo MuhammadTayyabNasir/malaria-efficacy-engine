@@ -357,3 +357,132 @@ A pipeline that cannot say *why* each row left is a bias generator, and a counte
 `dropped_unparseable_smiles` that actually means "the scaffold call raised" is worse
 than no counter at all. Every drop in the cleaning stage is now attributed to a named
 rule, and the test suite asserts the counters account for every input row.
+
+---
+
+# Phase 2b — the censored re-acquisition, and the bias it uncovered
+
+The full re-acquisition finished: Kaggle kernel
+`justtayyab/malaria-chembl-censored-recovery`, 6,363 assays, 3,163 s of download,
+**410,250 records** against the 81,387 phase 1 saw.
+
+## The prediction, and what actually happened
+
+Phase 2 predicted the positive rate would "fall substantially below 0.637" once
+censored records were recovered, and said that if it did not, that would itself be a
+finding needing explanation. **It did not.** The prediction was only partly right, and
+the gap is the most useful thing this phase produced.
+
+| | Phase 1 | Censored recovery | What was predicted |
+|---|---|---|---|
+| Molecules | 42,507 | 47,909 | — |
+| Positive rate at 6.0 | 0.637 | **0.566** | "substantially below 0.637" |
+
+A drop of 0.071 is real but modest, nothing like the inversion a 65%-active screening
+dataset should show. So the explanation was owed, and looking for it found something
+an order of magnitude larger than the problem phase 2 set out to fix.
+
+## Where the inactives actually were
+
+Of the 328,863 records phase 1 never saw, only 13,760 are censored. The relation
+distribution of the full pull:
+
+| `standard_relation` | Records |
+|---|---|
+| *(null)* | **308,702** |
+| `=` | 87,788 |
+| `>` | 13,253 |
+| `<` | 407 |
+| `>=` | 50 |
+| `<=` | 17 |
+| `~` | 33 |
+
+The censored work was correct and worth doing — 12,364 of 13,760 censored records
+yield a decisive bound, an 89.9% yield — but it was never going to move the headline,
+because censoring is a 3% phenomenon in this dataset. The null-relation column is 75%.
+
+Those 308,702 records are **not** missing data. 305,770 of them carry a
+`standard_value` in nanomolar, 302,506 of them under `standard_type = Potency`. They
+are exact measurements for which ChEMBL simply never populated `pchembl_value` — it
+does not compute that field for most high-throughput screening readouts. Phase 1
+filtered on the field being present, so it deleted them.
+
+| Population | Records |
+|---|---|
+| `pchembl_value` present (all phase 1 ever saw) | 81,387 |
+| Censored, recoverable from a bound | 13,760 |
+| **Exact, nanomolar, pChEMBL simply not set** | **306,889** |
+
+**That population is 10.9% active at a 6.0 cut, against 63.7% in the subset ChEMBL
+happened to convert.** 217,839 molecules. This is where the inactive compounds were.
+The phase-1 class balance was not a property of antimalarial chemistry and not mainly
+an artefact of censoring; it was an artefact of a quality filter that correlates almost
+perfectly with experimental regime.
+
+## The conversion was validated, not assumed
+
+Deriving potency where the source left it blank is the kind of step that can silently
+invent data, so it was checked against ChEMBL's own arithmetic rather than reasoned
+about. On **all 81,387 records where ChEMBL supplies both** a `pchembl_value` and a
+nanomolar `standard_value`:
+
+| Statistic | Value |
+|---|---|
+| Records compared | 81,387 |
+| Maximum absolute error | **0.0055** |
+| Mean absolute error | 0.0023 |
+| Within 0.01 | **100.0%** |
+| Within 0.005 | 95.5% |
+
+The residual is ChEMBL storing `pchembl_value` rounded to two decimals. So this is not
+a substitute for ChEMBL's number — it is ChEMBL's number, recomputed. Where ChEMBL has
+an opinion it always wins; the derivation only fills nulls.
+
+A null `standard_relation` is treated as exact, which is what it means in ChEMBL's
+schema. Reading it as "unknown, therefore skip" would have left all 306,889 rows on the
+floor — the phase-1 mistake wearing a different hat.
+
+## What this does not settle
+
+The recovered records are overwhelmingly `Potency` from screening campaigns, a
+different experimental regime from the curated IC50 literature. Pooling them roughly
+quintuples the dataset and changes its character, and with an assay ICC of 0.466
+already measured, regime is not a nuisance variable here.
+
+So they are **not pooled silently**. Every row carries `potency_derived` and
+`standard_type`; `CleaningConfig.recover_exact_pchembl` switches the behaviour; and
+`remeasure.py` takes `--no-recover-exact` and `--curated-endpoints-only`. Every
+headline must be reported both ways. A single number that quietly averages a
+literature IC50 and an HTS `Potency` readout is not a better number for being bigger.
+
+## Status of the phase-3 list above
+
+| Item | Status |
+|---|---|
+| 1. Finish censored re-acquisition, re-measure balance | **done** — and it redirected the phase |
+| 2. Convert mass-concentration bounds (`ug.mL-1`) | in progress; 491 of 502 unconvertible records are `ug.mL-1` |
+| 3. Report every number under all four protocols | pending the baseline re-run |
+| 4. WHO epidemiology via DeLong on a shared test set | pending |
+| 5. Dual-timescale fusion against the corrected baseline | pending |
+| 6. Cover `dse/ingest/chembl.py` | **done** — 21% to 98%, and it found a real bug |
+
+Item 6 is worth a note, because it was listed as housekeeping and was not. The mocked
+transport suite found that `_normalise_record` resolved the organism as
+`assay_organism or target_organism`, while the endpoint filters on `target_organism`
+and accepts-then-ignores `assay_organism` — the exact trap the module's own docstring
+warns about. The guard was verifying a field that had never been filtered on. It worked
+only because `assay_organism` is null on every record the endpoint returns, verified
+over 1,000 live records and all 410,250 of this pull, so the `or` always fell through to
+the right field. That is four silent defects in this phase, not three, and like the
+others it made nothing look worse.
+
+## A note on what kept being true
+
+Every defect in both phases shares a shape: **a filter that looks like a quality
+control and is actually a sampling decision.** `pchembl_value__isnull=false`,
+`drop_censored`, a scaffold call inside the standardisation `try`, an organism check
+pointed at the wrong column. None raised an exception. Each one made the dataset look
+cleaner and the model look better. The counter that would have caught the largest of
+them — attribute every input row to a named rule — is now enforced in
+`CleaningReport.rows_unaccounted`, and it is the single most valuable line of code
+written in this phase.
