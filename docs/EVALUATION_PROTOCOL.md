@@ -108,6 +108,23 @@ clusters (assay, or scaffold/series group) whenever the test set contains correl
 molecules. Obuchowski (Biometrics 1997) extends AUC variance to clustered data and is the
 only retrieved support for this; *I read only its software documentation, not the paper.*
 
+**The size of the error, measured.** On a synthetic fixture with 20 assays of 50 molecules
+each, where the assay mean drives the score and the class distributions overlap (true AUC
+0.6945), the two bootstraps give:
+
+| Bootstrap | 95% interval | Width |
+|---|---|---|
+| Row-level (molecules i.i.d.) | [0.6592, 0.7282] | 0.0690 |
+| Cluster-level (assays) | [0.4331, 0.9310] | **0.4979** |
+
+A **7.2× widening**. The naive interval would have reported AUC 0.69 ± 0.035 where the
+honest answer is ± 0.25 — the difference between "this model beats the baseline" and "we
+cannot tell from this test set". As a control, giving every molecule its own cluster
+reproduces the row-level width to four decimal places (0.0690 against 0.0690), confirming
+the two paths agree when the data really are independent. This fixture is deliberately more
+clustered than our data, so 7.2× is an upper bound on the effect, not an estimate of it;
+the point is the direction and the order of magnitude.
+
 Percentile bootstrap, stratified (the `pROC` default), at least **10,000 replicates** — the
 `pROC` case study notes 10,000 gives roughly the second significant digit. Skip resamples
 that come out single-class rather than scoring them zero: a degenerate resample carries no
