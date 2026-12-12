@@ -486,3 +486,138 @@ cleaner and the model look better. The counter that would have caught the larges
 them — attribute every input row to a named rule — is now enforced in
 `CleaningReport.rows_unaccounted`, and it is the single most valuable line of code
 written in this phase.
+
+---
+
+# Phase 2c — what the recovered data actually measures
+
+Phase 2b recovered 306,781 exact measurements and reported the dataset as 249,888
+molecules at a 17.6% positive rate. The recovery arithmetic was right and remains
+right. **The interpretation was wrong, and this section corrects it.**
+
+A literature review raised one question phase 2b had not asked: are the recovered
+`Potency` records single-point hit calls or dose-response values? Answering it from the
+data produced something more consequential than the answer.
+
+## The recovered data is one screening campaign
+
+| | Records | Assays | Molecules |
+|---|---|---|---|
+| `Potency` (recovered) | 302,506 | **4** | 215,813 |
+| Everything else | 107,744 | 6,359 | 57,869 |
+
+Four assays. All four share one ChEMBL document, `CHEMBL1201862`, and all four are the
+same campaign at two incubation times:
+
+> PUBCHEM_BIOASSAY: Primary qHTS for **delayed death inhibitors of the malarial
+> parasite plastid**, 48 / 96 hour incubation.
+
+Two facts follow, and both matter more than the class balance.
+
+**It is qHTS, so it is dose-response, not single-point.** That is the good news: these
+are titrated concentrations, not a percentage at one dose. The 219 distinct values over
+302,506 records are the signature of a qHTS curve fit onto a fixed titration series,
+not of a binary hit call.
+
+**It measures one mechanism, not antimalarial activity.** "Delayed death" is the
+apicoplast phenotype — the slow kill seen with azithromycin and the tetracyclines, where
+the parasite dies in the *second* life cycle. It is a specific and unusual mode of
+action. It is not general antiplasmodial potency, which is what almost all of the 6,359
+other assays measure and what this project set out to predict.
+
+## And it is 79% of the molecules
+
+| | Molecules |
+|---|---|
+| In the qHTS campaign **only** | **214,163** |
+| In other assays only | 54,569 |
+| In **both** | 1,650 |
+| Total | 270,382 |
+
+**79.2% of molecules are measured only by that one campaign, and only 0.6% bridge the
+two regimes.** This also explains, mechanically, a geometry phase 2 reported as a
+puzzle: the giant connected components in assay-grouped splitting (30.1%) and in
+scaffold-plus-assay splitting (73.1%) are that campaign. The grouping was not
+mysteriously degenerate; it was correctly reporting that most of the data is one assay.
+
+## The cost of pooling, measured
+
+The 1,650 overlapping molecules are a natural experiment, and the review found no
+published measurement of this specific cost. On the 1,442 of them with an exact value in
+both regimes:
+
+| Statistic | Value |
+|---|---|
+| Mean bias (curated − qHTS) | **+0.137** log units |
+| SD of the difference | 0.749 |
+| \|difference\| > 0.3 log | 53.9% |
+| \|difference\| > 1.0 log | 14.5% |
+| Pearson r | 0.519 |
+| **Kendall tau** | **0.398** |
+| **Binary labels agree at 6.0** | **73.2%** |
+
+Set against the published within-literature noise (Landrum & Riniker 2024, as retrieved:
+65% of same-compound ChEMBL IC50 pairs differ by >0.3 log, 27% by >1 log, tau 0.51):
+
+The *magnitudes* disagree less than two literature measurements of the same compound do.
+The **ranking disagrees more** — tau 0.398 against their 0.51. For virtual screening,
+which is a ranking problem, rank disagreement is the one that costs you. A mean bias of
++0.137 log units would be reassuring on its own and is close to meaningless next to a
+tau of 0.398: the two regimes agree about the average compound and disagree about which
+compound is better.
+
+The binary disagreement is also **asymmetric**, and in the direction the mechanism
+predicts: 295 molecules the curated literature calls active are inactive in the qHTS
+screen, against 91 the other way. A compound that kills *P. falciparum* by any route
+other than the apicoplast is genuinely inactive in a delayed-death assay and genuinely
+active in a growth-inhibition assay. Both numbers are correct. They are answers to
+different questions.
+
+## What this means for the project
+
+The 17.6% pooled positive rate is a weighted average of two incomparable quantities:
+8.7% in one mechanism-specific screen and 57.6% across the curated literature. It is
+not an estimate of how many antimalarial compounds are active, and it should not be
+quoted as one.
+
+**A model trained on the pool, labelled "antimalarial efficacy", would be about 80% a
+model of one NCATS delayed-death screen.** It could score well and mean little. With
+only 0.6% compound overlap there is no shared subset large enough to calibrate one
+regime onto the other, so pooling cannot be repaired by a regime offset.
+
+Revised plan:
+
+1. **The headline task is the curated set**: 57,869 molecules over 6,359 assays,
+   measuring general antiplasmodial activity. Smaller than 249,888, and the right
+   question. `--curated-endpoints-only` already produces it.
+2. **The qHTS campaign is a second, separately named task**, not a contribution to the
+   first. It may also serve as auxiliary signal — multi-task or pretraining — but any
+   gain must be demonstrated on the curated task's held-out data, not assumed.
+3. **Never report one pooled number as "antimalarial efficacy."** Report both tasks and
+   the 73.2% cross-regime label agreement that justifies keeping them apart.
+4. **Assay-grouped splitting stays**, and its degenerate component is now explained
+   rather than merely flagged.
+
+## Was the recovery worth doing?
+
+Yes, and the reason is worth stating precisely. Phase 1's filter was still a bug: it
+discarded 306,781 usable measurements for a reason unrelated to their quality, and it
+did so silently. Recovering them is what made the structure of this dataset visible at
+all. Phase 1 could not have discovered that 79% of available *P. falciparum* potency
+data is one apicoplast screen, because it had deleted that data and was measuring the
+leftovers while believing it was measuring the field.
+
+The correction is not "the recovery was a mistake". It is that **recovering data and
+pooling it are separate decisions**, and phase 2b made the first correctly and the
+second by default. The switch (`recover_exact_pchembl`) and the per-row provenance
+(`potency_derived`, `standard_type`) were built on the suspicion that the regimes might
+not be poolable. They are what made this measurable. The suspicion was right, and the
+honest conclusion is stronger than the one it replaced.
+
+> **A note on method.** This finding came from a literature review asking a question the
+> project had not thought to ask, then answered against the project's own data rather
+> than from the review. Neither alone would have found it: the review had no access to
+> these 410,250 records, and the pipeline had no reason to doubt a `standard_type` field
+> it was faithfully recording. Four defects in phase 2 were silent and flattering. This
+> one was not a defect at all — it was a true number answering a question nobody had
+> checked was the right one.
