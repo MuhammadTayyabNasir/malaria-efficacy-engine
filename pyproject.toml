@@ -113,15 +113,21 @@ omit = ["*/__main__.py"]
 #   2026-12-12  72.1% -> 78.4%  phase-2 censoring + grouped splits (98% / 97% each)
 #   floor set to 75
 #
-# Outstanding gap: dse/ingest/chembl.py sits at 21% because every function that
-# matters talks to the network.  It needs a mocked-transport suite, not a looser
-# floor -- the organism-filter guard in particular is the one piece of this project
-# whose failure would be invisible, so it should not be the least tested.
+# 2026-12-12: 75 -> 85. The chembl.py gap is closed.  It sat at 21% because every
+# function that matters talks to the network; tests/integration/test_chembl_transport.py
+# now covers it to 98% through an injected fake transport, with no network access, so
+# the suite still passes offline.  That suite asserts on the OUTGOING QUERY rather than
+# on parsed results, because the failures this module can have are silent: ChEMBL
+# answers 200 and returns unrelated data when it does not recognise a filter, so a test
+# that only checked returned rows would pass with the organism filter removed entirely.
 #
-# The target remains 85% (NFR / docs/TEST_STRATEGY.md). The outstanding gap is
-# dse/ingest/chembl.py at 0%: it is pure network code and needs a mocked-transport
-# unit suite, which is the next piece of test work.
-fail_under = 75
+# The remaining 3 uncovered lines are _session(), which only constructs a real
+# requests.Session; exercising it would mean asserting on the library's own behaviour.
+#
+# This meets the 85% target in the NFRs and docs/TEST_STRATEGY.md.  The floor only ever
+# rises: if a change drops coverage the build fails rather than the number quietly
+# sliding.  Measured total at the time of writing: 85.63% over 577 tests.
+fail_under = 85
 show_missing = true
 exclude_lines = [
     "pragma: no cover",

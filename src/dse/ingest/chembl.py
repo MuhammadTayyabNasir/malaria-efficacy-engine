@@ -241,7 +241,16 @@ def _normalise_record(record: dict[str, Any], retrieved_at: datetime) -> dict[st
         "source_record_id": str(record.get("activity_id", "")),
         "molecule_id": str(record.get("molecule_chembl_id") or ""),
         "smiles": record.get("canonical_smiles"),
-        "target_organism": record.get("assay_organism") or record.get("target_organism"),
+        # Prefer the field the query actually filtered on.  The order matters and used
+        # to be the other way round, which worked only by accident: on the activity
+        # endpoint ``assay_organism`` is null on every record (verified over 1,000 live
+        # records and all 410,250 in the phase-2 pull), so the ``or`` always fell
+        # through to the right field.  Should ChEMBL ever start populating it -- it is
+        # a real field, just not expanded in this endpoint's response, and it carries
+        # strain-level values like "Plasmodium falciparum 3D7" -- the old order would
+        # have written those here, and assert_filter_applied would then have aborted a
+        # perfectly good pull on a false alarm.  Verify the field that was filtered.
+        "target_organism": record.get("target_organism") or record.get("assay_organism"),
         "assay_id": record.get("assay_chembl_id"),
         "standard_type": record.get("standard_type"),
         "standard_relation": record.get("standard_relation"),
