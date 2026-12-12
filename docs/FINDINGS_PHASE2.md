@@ -665,16 +665,30 @@ honest conclusion is stronger than the one it replaced.
 | Curated-inactive / screen-active | 91 | 91 | ✓ exact |
 | Binary agreement at 6.0 | 73.2% | 73.09% | corrected |
 
-**Why the hand figures were wrong, and how we know.** The module's four confusion cells sum
-to 1,442, exactly the number of paired molecules. The hand figures summed to 1,440 — two
-molecules short. So the hand count, not the module, was the one that lost rows, almost
-certainly molecules sitting exactly at the pChEMBL 6.0 cut, where "active" depends on
-whether the comparison is `>=` or `>`. The module fixes that convention explicitly.
+**Why the hand figures were wrong, and how far we can actually say why.** The module's four
+confusion cells sum to 1,442, exactly the number of paired molecules. The hand figures
+summed to 1,440 — two molecules short. That arithmetic is the reason to prefer the module's
+numbers: a confusion matrix that does not sum to its own sample size has lost rows
+somewhere, and the module's does sum.
 
-This is a small correction and it changes no conclusion — the asymmetry is still roughly
-3.3:1 in the direction the apicoplast mechanism predicts, and binary agreement is still
-near 73%. It is recorded because an unexplained two-row gap in a confusion matrix is
-exactly the kind of thing that turns out to matter later.
+**The cause is not established.** An earlier draft of this section attributed the gap to
+molecules sitting exactly at the pChEMBL 6.0 cut, where "active" depends on whether the
+comparison is `>=` or `>`. That attribution was a guess and it does not survive checking:
+in the pairing reconstructed independently, **no** paired molecule has a median of exactly
+6.0 in either regime, and the inclusive and exclusive conventions give **identical**
+confusion counts. The reconstruction also produced only 169 paired molecules against the
+module's 1,442, so it is not reproducing the module's pairing rule and cannot settle the
+question either way.
+
+What remains true: the module is internally consistent and the hand count was not, so the
+module's figures are the ones of record. *Why* the hand count lost two molecules is open,
+and is recorded as open rather than explained. It changes no conclusion — the asymmetry is
+still about 3.3:1 in the direction the apicoplast mechanism predicts — but an unexplained
+gap should not be dressed up as an explained one.
+
+It is recorded because an unexplained two-row gap in a confusion matrix is exactly the kind
+of thing that turns out to matter later, and because a reconciliation of the module's
+pairing rule against an independent one is still owed.
 
 **Unknown is empty, which is itself a result.** All 410,250 records classified, none
 `UNKNOWN`. The raw contract carries no document column, so classification fell to the
