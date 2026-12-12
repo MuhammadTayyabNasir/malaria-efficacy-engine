@@ -74,6 +74,10 @@ def test_per_well_values_require_assay_volume(units: str) -> None:
 
 def test_cleaning_recovers_parent_weight_bounds_and_balances_the_report() -> None:
     """Salt weights could flip labels, and recovered replicate rows could escape the audit."""
+    # CI runs the suite once with the optional chemistry stack absent, to prove the
+    # core still imports. These two tests call clean_bioactivity, which needs RDKit
+    # to standardise and so to obtain the parent weight at all.
+    pytest.importorskip("rdkit", reason="cleaning needs the chemistry stack")
     raw = pd.DataFrame(
         {
             "molecule_id": ["salt", "salt", "salt", "salt", "salt", "invalid"],
@@ -115,6 +119,10 @@ def test_cleaning_recovers_parent_weight_bounds_and_balances_the_report() -> Non
 
 def test_recovered_bounds_with_conflicting_labels_are_accounted_for() -> None:
     """Two opposing mass bounds can now reach deduplication and must both count as discarded."""
+    # CI runs the suite once with the optional chemistry stack absent, to prove the
+    # core still imports. These two tests call clean_bioactivity, which needs RDKit
+    # to standardise and so to obtain the parent weight at all.
+    pytest.importorskip("rdkit", reason="cleaning needs the chemistry stack")
     raw = pd.DataFrame(
         {
             "molecule_id": ["acid", "acid"],
