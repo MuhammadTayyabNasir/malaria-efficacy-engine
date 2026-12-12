@@ -82,11 +82,27 @@ REPO = "https://github.com/MuhammadTayyabNasir/malaria-efficacy-engine.git"
 BRANCH = "feat/engine-foundation"
 THRESHOLD = 6.0
 SEED = 42
+
+#: Train / validation / test. ``grouped_split`` requires all three.
+#:
+#: The validation fold is built and then deliberately left UNTOUCHED by this script.
+#: Nothing here tunes a hyperparameter, so using it would only inflate the training
+#: set at the cost of having no set left that has never been reported on. Keeping it
+#: clean is what makes later model selection honest.
+FRACTIONS = (0.8, 0.1, 0.1)
 N_BOOTSTRAP = 1000
 FP_BITS = 2048
 FP_RADIUS = 2
 
 RESULTS: dict[str, object] = {}
+
+# Fail fast on the split configuration, BEFORE the library install, the 410,250-row
+# load and the 15 minutes of standardisation.  The first run of this kernel passed a
+# 2-tuple to grouped_split, which validates its fractions and raised -- correctly, but
+# 19 minutes in, after all the expensive work was already done and discarded.  The
+# module docstring claims everything that can fail fast is made to, so it should.
+if len(FRACTIONS) != 3 or abs(sum(FRACTIONS) - 1.0) > 1e-9:
+    raise SystemExit(f"FRACTIONS must be a 3-tuple summing to 1.0, got {FRACTIONS}")
 
 
 def persist() -> None:
@@ -241,10 +257,11 @@ def build_splits(clean: pd.DataFrame, scaffolds: list[str]) -> dict[str, object]
     built: dict[str, object] = {}
 
     order = rng.permutation(n)
-    cut = int(0.8 * n)
+    train_cut = int(FRACTIONS[0] * n)
+    valid_cut = int((FRACTIONS[0] + FRACTIONS[1]) * n)
     built["random"] = {
-        "train": order[:cut],
-        "test": order[cut:],
+        "train": order[:train_cut],
+        "test": order[valid_cut:],
         "geometry": {"n_groups": n, "largest_group_fraction": 1 / n, "degenerate": False},
     }
 
@@ -256,14 +273,14 @@ def build_splits(clean: pd.DataFrame, scaffolds: list[str]) -> dict[str, object]
     }
     for name, groups in protocols.items():
         try:
-            result = grouped_split(groups, fractions=(0.8, 0.2), seed=SEED, strategy=name)
+            result = grouped_split(groups, fractions=FRACTIONS, seed=SEED, strategy=name)
         except InfeasibleGroupingError as exc:
             log.warning("  %s: INFEASIBLE -- %s", name, exc)
             built[name] = {"infeasible": str(exc)}
             continue
         built[name] = {
             "train": np.asarray(result.folds[0]),
-            "test": np.asarray(result.folds[1]),
+            "test": np.asarray(result.folds[2]),
             "geometry": {
                 "n_groups": int(result.n_groups),
                 "group_overlap": int(result.group_overlap),
