@@ -573,6 +573,25 @@ other than the apicoplast is genuinely inactive in a delayed-death assay and gen
 active in a growth-inhibition assay. Both numbers are correct. They are answers to
 different questions.
 
+## A convenient equivalence, verified
+
+The regime boundary coincides exactly with a field already in the data:
+
+| Set | Records |
+|---|---|
+| In the four campaign assays | 302,506 |
+| With `standard_type == "Potency"` | 302,506 |
+| Campaign assays but **not** `Potency` | **0** |
+| `Potency` but **not** campaign assays | **0** |
+
+So `standard_type != "Potency"` selects the curated regime exactly, with no contamination
+in either direction. This is luck rather than design -- ChEMBL uses `Potency` for
+PubChem-deposited screening readouts and the curated literature uses IC50/EC50/Ki/Kd/XC50
+-- and it should not be relied on for a different organism or a later pull without
+re-checking. It does mean the existing `--curated-endpoints-only` flag already produces
+the correct headline task, and that `dse.ingest.regimes` can cross-check its
+document-based classification against this field and complain if the two ever disagree.
+
 ## What this means for the project
 
 The 17.6% pooled positive rate is a weighted average of two incomparable quantities:

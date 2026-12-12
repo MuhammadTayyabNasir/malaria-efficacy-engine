@@ -1,132 +1,90 @@
 # Tasks ready to hand to Codex
 
-Each brief below is self-contained: it names the files, the acceptance criteria, and the
-gates that must pass. They were chosen because they touch **disjoint files**, so two
-people (or a person and an agent) can run them at the same time without conflicting.
-
-Paste one brief at a time. Do not paste two at once — the point of the split is that
-each lands as its own commit.
+Each brief is self-contained: files, acceptance criteria, and the gates that must pass.
+They are chosen to touch **disjoint files**, so several can run at once without
+conflicting.
 
 **Repo:** `MuhammadTayyabNasir/malaria-efficacy-engine`, branch `feat/engine-foundation`.
 
-**Gates every task must pass before it is considered done** (CI runs exactly these, and
-note that CI gates on `black`, *not* `ruff format` — the two disagree and that has
-already broken one build):
+**Gates every task must pass.** CI runs exactly these, and note that CI gates on `black`,
+*not* `ruff format` — the two disagree and that has already broken one build:
 
 ```
 python -m ruff check .
 python -m black --check src tests scripts/quality
 python -m mypy src scripts/quality
-python scripts/quality/dfg_coverage.py    # must exit 0 and report no dead stores
-python -m pytest -q                       # coverage ratchet is at 75%
+python scripts/quality/dfg_coverage.py    # must exit 0
+python -m pytest -q                       # coverage floor is 85%
 python scripts/smoke.py                   # must end "SMOKE PASSED"
 ```
 
----
+CI also runs the suite once with **RDKit uninstalled**, to prove the core imports without
+the chemistry stack. Any test that needs RDKit must `pytest.importorskip("rdkit", ...)` so
+it skips rather than fails in that run. This has already caught two tasks.
 
-## Task A — mocked-transport test suite for `dse.ingest.chembl`
-
-**File to test:** `src/dse/ingest/chembl.py` (currently **21% covered**, the worst in
-the package). **File to create:** `tests/integration/test_chembl_transport.py`.
-
-This module is the only place where a silent failure would be **invisible rather than
-loud**. It holds the organism filter. If the filter stops being applied — a renamed
-query parameter, an API change, a typo — the pipeline does not crash. It returns
-activity data for the wrong organism, cleaning accepts it, the model trains on it, and
-every number downstream is quietly about something other than *P. falciparum*. For a
-project whose stated priority is accuracy in a health context, that is the single most
-dangerous untested line in the repo.
-
-Write tests that inject a fake transport (no network — the suite must pass offline and
-must not be marked to skip) and assert:
-
-1. **The organism filter is actually sent.** Assert on the outgoing query parameters,
-   not on the parsed result. A test that only checks returned rows would pass even if
-   the filter were dropped and the fake transport happened to return clean data.
-2. **`require_pchembl` controls `pchembl_value__isnull`.** The parameter must be absent
-   from the query when `require_pchembl=False` (the default) and present when True.
-   This default was changed deliberately: requiring pChEMBL is what discarded 75% of
-   the data, so a regression here silently reintroduces the project's largest bias.
-3. **Pagination terminates** and concatenates in order, including the single-page case,
-   the empty-result case, and a final partial page.
-4. **A row whose organism does not match is a loud failure, not a filtered one.** If
-   the API ever returns off-target rows despite the filter, the caller must be told.
-   Decide the behaviour, state it in the test's docstring, and make the code match.
-5. **HTTP errors and malformed payloads** surface as a typed exception carrying enough
-   context to debug, never as a silent empty frame — an empty frame is
-   indistinguishable from "this organism has no data".
-
-Raise `fail_under` in `pyproject.toml` only if the suite genuinely lifts total
-coverage, and add a dated line to the ratchet log comment there, matching the existing
-style.
+When several agents share one checkout, each must run `black`, `ruff` and `pytest` **only
+on its own files**, or it will reformat another agent's half-finished work.
 
 ---
 
-## Task B — convert mass-concentration bounds using molecular weight
+## Completed
 
-**Files:** `src/dse/ingest/censoring.py`, `src/dse/ingest/clean.py`, and a new
-`tests/boundary/test_mass_units.py`.
+| Task | Outcome |
+|---|---|
+| Mocked-transport suite for `dse.ingest.chembl` | 21% → 98% coverage, and it found a real bug: the organism guard was verifying `assay_organism`, a column the endpoint never filters on |
+| Mass-concentration bound conversion | unconvertible censored records 502 → 14; the 14 remaining are 13 per-well doses and one zero |
+| Row-accounting completeness | `rows_unaccounted` 7,301 → 0 on the full pull |
 
-`bound_to_pchembl` converts molar units only. On the full pull that leaves **502
-censored records unconvertible**, of which **491 are `ug.mL-1`** — a mass
-concentration, convertible to molar given the molecular weight, which standardisation
-already computes. The remaining 11 (`ug well-1`, `uM well-1`) are genuinely
-unconvertible without the assay volume, and must stay unconvertible.
+## In progress
 
-The arithmetic: `molar = (ug/mL × 1e-3 g/L) / MW g/mol`, so
-`pChEMBL = −log10(value_ug_per_mL × 1e-3 / MW)`.
-
-Requirements:
-
-- The molecular weight must come from the standardised structure, **not** from a
-  `molecule_weight` column in the API payload. The payload's weight refers to the salt
-  form; cleaning strips salts, so the two disagree for exactly the charged species that
-  dominate this population.
-- Boundary tests at the window edges, plus the degenerate cases: missing MW, zero MW,
-  negative MW, and a MW so small or large that the derived pChEMBL leaves `[0, 14]`.
-- A new report counter for records recovered this way, and the existing
-  `censored_unconvertible_units` must fall by exactly the number recovered. Assert that
-  relationship in a test rather than just reading both numbers.
-- `rows_unaccounted` must remain 0.
-
-Do **not** apply this to the exact-value path in the same commit. That path has 30
-`ug.mL-1` records and mixing the two changes would make the censoring result
-impossible to attribute.
+| Task | Files |
+|---|---|
+| Virtual-screening metrics module | `src/dse/eval/` |
+| ECFP4 counts + RDKit 2D descriptors | `src/dse/features/descriptors.py` |
+| Regime separation | `src/dse/ingest/regimes.py` |
 
 ---
 
-## Task C — epidemiology signal test (depends on A and B being merged; do last)
+## Context a fresh session will not have, and must not get wrong
 
-**File:** `scripts/analysis/epi_signal.py`.
+**The dataset is two datasets.** The *P. falciparum* pull is 410,250 records over 6,363
+assays, but 302,506 of those records come from four assays sharing one ChEMBL document
+(`CHEMBL1201862`) — a single qHTS campaign for *delayed death inhibitors of the malarial
+parasite plastid*. "Delayed death" is the apicoplast phenotype, one specific mechanism, not
+general antiplasmodial potency. **79.2% of molecules are measured only by that campaign**,
+and only 1,650 bridge the two regimes.
 
-Test whether WHO epidemiological features add predictive signal over chemistry alone.
-Fit two models on the **same** train/test split: fingerprints only, and fingerprints
-plus epidemiology. Compare with **DeLong's test on the shared test set**.
+Measured cost of pooling, on the 1,442 molecules with an exact value in both: mean bias
++0.137 log units, Kendall tau **0.398**, binary agreement at a pChEMBL 6.0 cut **73.2%**.
+The magnitudes agree better than two literature measurements of the same compound do; the
+*ranking* agrees worse. Virtual screening is a ranking task.
 
-The constraint that matters: DeLong is only valid on a shared test set. Comparing a
-model from one split against a model from another split is invalid, and the earlier
-phase-1 write-up made exactly that mistake. One split, two feature sets, paired test.
+So: **the headline task is the curated subset** — 57,869 molecules over 6,359 assays. The
+screening campaign is a separate, separately named task. Never report one pooled number as
+"antimalarial efficacy". `standard_type != "Potency"` selects the curated regime exactly
+(verified: zero contamination in either direction).
 
-Report the AUC difference with a confidence interval and the p-value. **A null result
-is a real result here** — if epidemiology adds nothing, say so and keep the chemistry
-model. Do not go looking for a split or a threshold that makes it significant.
+**Every model number in `docs/FINDINGS_PHASE1.md` is superseded, including the 0.808 AUC.**
+Do not treat any of them as a baseline to beat. The dataset they were measured on no longer
+exists. `docs/FINDINGS_PHASE2.md` carries the corrected figures and the reasoning.
 
----
+**Other standing facts.** Assay ICC(1) is 0.466, so assay provenance is a serious
+confounder and any split ignoring it leaks. `scaffold_assay_group` splitting is degenerate
+— one component holds 73.1% of molecules, which is that campaign — so its number is
+reported and flagged, never quoted as a headline. Pooled replicate SD is 0.4533 log units.
+GPU use requires the repo owner's explicit permission; CPU and TPU are free to use.
 
-## Context a Codex session will not have
+**What the literature says, so nobody reaches for the fashionable option.** At this scale
+and under scaffold splits, count-based ECFP plus RDKit 2D descriptors into gradient
+boosting is the baseline to beat: XGBoost on that representation "dominated on virtually
+all" of 64 benchmark sets (Sieben & Zimmermann, arXiv 2610.18651), and across 25 datasets
+ECFP counts beat 24 of 25 pretrained molecular embeddings with only one significantly
+better (Praski et al., arXiv 2508.06199). Chemprop D-MPNN with appended RDKit features is
+the one learned model with a credible case. Do not prioritise ChemBERTa, MoLFormer,
+Uni-Mol or GROVER without evidence measured on **this** data.
 
-- The dataset is **410,250 records**, not the 81,387 the proposal and phase-1 notes
-  describe. Phase 1 filtered on `pchembl_value` being present, which ChEMBL does not
-  populate for most high-throughput `Potency` readouts, and so discarded 75% of the
-  data — the 10.9%-active part of it.
-- Therefore **every class-balance and model number in `docs/FINDINGS_PHASE1.md` is
-  superseded**, including the 0.808 AUC. Do not treat any of them as a baseline to beat.
-  `docs/FINDINGS_PHASE2.md` has the corrected figures.
-- `scaffold_assay_group` splitting is **degenerate**: one connected component holds
-  73.1% of molecules, so it necessarily takes the training fold and the held-out folds
-  are leftovers. `SplitResult.grouping_is_degenerate` flags it. Its AUC must not be
-  quoted as a headline number.
-- The assay ICC(1) is **0.466**, not the 0.568 phase 1 reported (that figure ignored
-  group sizes and so was not an ICC). The conclusion is unchanged: assay provenance is
-  a serious confounder and any split that ignores it leaks.
-- GPU use requires the repo owner's explicit permission. CPU and TPU are free to use.
+**Do not report ROC-AUC alone.** Deng et al. (Nature Communications 14:6395) show models at
+ROC-AUC ≈ 0.80 whose best positive predictive value is below 0.25. Report average precision
+and early-recognition metrics as well. DeLong's test compares two models on **one** test
+set and is invalid across protocols with different test sets — an earlier write-up in this
+repo made exactly that error.
