@@ -59,7 +59,7 @@ Measured cost of pooling, on the 1,442 molecules with an exact value in both: me
 The magnitudes agree better than two literature measurements of the same compound do; the
 *ranking* agrees worse. Virtual screening is a ranking task.
 
-So: **the headline task is the curated subset** — 57,869 molecules over 6,359 assays. The
+So: **the headline task is the curated subset** — 56,219 molecules over 6,359 assays (before cleaning). The
 screening campaign is a separate, separately named task. Never report one pooled number as
 "antimalarial efficacy". `standard_type != "Potency"` selects the curated regime exactly
 (verified: zero contamination in either direction).

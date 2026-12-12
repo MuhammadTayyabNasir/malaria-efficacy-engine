@@ -7,7 +7,7 @@ so. This document is binding: deciding metrics and splits *after* seeing results
 the indefensible practices listed at the end.
 
 Dataset this applies to: *P. falciparum*, ChEMBL. Headline task is the **curated** regime,
-57,869 molecules over 6,359 assays. See `FINDINGS_PHASE2.md` §2c for why the 215,813
+56,219 molecules over 6,359 assays (before cleaning). See `FINDINGS_PHASE2.md` §2c for why the 215,813
 screening molecules are a separate task and not part of this one.
 
 ---
@@ -139,7 +139,7 @@ Ash et al. (JCIM 65:9398, 2025 — the Polaris method-comparison protocol) state
 comparison must not rest on a single replicate, and recommend **5×5 repeated
 cross-validation** (25 samples) with repeated-measures ANOVA followed by Tukey HSD, plus
 **effect sizes with confidence intervals**, not p-values alone. Their stated size guidance
-covers 500–100,000 compounds; *the curated task at 57,869 is inside that range, the pooled
+covers 500–100,000 compounds; *the curated task at 56,219 is inside that range, the pooled
 set at 249,888 is outside it and the paper's guidance for larger sets was not retrieved.*
 
 They also require folds of "roughly equally sized groups" with similar target

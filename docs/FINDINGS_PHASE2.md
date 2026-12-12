@@ -504,7 +504,7 @@ data produced something more consequential than the answer.
 | | Records | Assays | Molecules |
 |---|---|---|---|
 | `Potency` (recovered) | 302,506 | **4** | 215,813 |
-| Everything else | 107,744 | 6,359 | 57,869 |
+| Everything else | 107,744 | 6,359 | 57,869 (withdrawn, see 2d: 56,219) |
 
 Four assays. All four share one ChEMBL document, `CHEMBL1201862`, and all four are the
 same campaign at two incubation times:
@@ -606,7 +606,7 @@ regime onto the other, so pooling cannot be repaired by a regime offset.
 
 Revised plan:
 
-1. **The headline task is the curated set**: 57,869 molecules over 6,359 assays,
+1. **The headline task is the curated set**: 57,869 molecules over 6,359 assays (withdrawn; see phase 2d -- the verified figure is 56,219),
    measuring general antiplasmodial activity. Smaller than 249,888, and the right
    question. `--curated-endpoints-only` already produces it.
 2. **The qHTS campaign is a second, separately named task**, not a contribution to the
@@ -640,3 +640,51 @@ honest conclusion is stronger than the one it replaced.
 > it was faithfully recording. Four defects in phase 2 were silent and flattering. This
 > one was not a defect at all — it was a true number answering a question nobody had
 > checked was the right one.
+
+---
+
+# Phase 2d — the regime split, implemented and checked against the hand measurement
+
+`dse.ingest.regimes` now performs the separation described in §2c. Running it on the full
+410,250-record pull reproduces the figures measured by hand, and **corrects two of them**.
+
+| Quantity | Hand measurement (§2c) | Module, on the full pull | |
+|---|---|---|---|
+| Screen records / assays | 302,506 / 4 | 302,506 / 4 | ✓ |
+| Curated records / assays | 107,744 / 6,359 | 107,744 / 6,359 | ✓ |
+| Screen molecules | 214,163 only-screen | 215,813 total | ✓ consistent |
+| Overlap molecules | 1,650 | 1,650 | ✓ exact |
+| Paired exact values | 1,442 | 1,442 | ✓ exact |
+| Mean bias (curated − screen) | +0.137 | +0.1374 | ✓ |
+| SD of difference | 0.749 | 0.7487 | ✓ |
+| Pearson r | 0.519 | 0.5189 | ✓ |
+| Kendall tau | 0.398 | 0.3983 | ✓ |
+| Fraction \|diff\| > 1.0 | 14.5% | 14.49% | ✓ |
+| Fraction \|diff\| > 0.3 | 53.9% | **54.02%** | corrected |
+| Curated-active / screen-inactive | 295 | **297** | corrected |
+| Curated-inactive / screen-active | 91 | 91 | ✓ exact |
+| Binary agreement at 6.0 | 73.2% | 73.09% | corrected |
+
+**Why the hand figures were wrong, and how we know.** The module's four confusion cells sum
+to 1,442, exactly the number of paired molecules. The hand figures summed to 1,440 — two
+molecules short. So the hand count, not the module, was the one that lost rows, almost
+certainly molecules sitting exactly at the pChEMBL 6.0 cut, where "active" depends on
+whether the comparison is `>=` or `>`. The module fixes that convention explicitly.
+
+This is a small correction and it changes no conclusion — the asymmetry is still roughly
+3.3:1 in the direction the apicoplast mechanism predicts, and binary agreement is still
+near 73%. It is recorded because an unexplained two-row gap in a confusion matrix is
+exactly the kind of thing that turns out to matter later.
+
+**Unknown is empty, which is itself a result.** All 410,250 records classified, none
+`UNKNOWN`. The raw contract carries no document column, so classification fell to the
+four-assay list; the document path is exercised only by a synthetic test, where a *new*
+assay under `CHEMBL1201862` is correctly called `SCREEN`. That test is what stops the
+staleness bug if ChEMBL adds a fifth assay to the campaign.
+
+**One figure I quoted earlier does not reproduce, and I should not have stated it.** §2c and
+the first draft of the evaluation protocol described the curated task as "57,869 molecules".
+The raw pull gives **56,219** distinct curated molecules. I cannot reconstruct where 57,869
+came from, so it is withdrawn rather than explained. The headline task size is 56,219
+distinct molecules before cleaning; the figure after standardisation and deduplication will
+come from the final measurement run and is not yet known.
