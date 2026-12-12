@@ -37,11 +37,29 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-SplitStrategy = Literal["scaffold", "balanced_scaffold", "stratified_scaffold", "random"]
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+
+
+SplitStrategy = Literal[
+    "scaffold",
+    "balanced_scaffold",
+    "stratified_scaffold",
+    "random",
+    # Phase 2, implemented in dse.splits.grouped.  A scaffold split does not control
+    # for assay provenance, and phase 1 measured an assay ICC of 0.57, so these exist
+    # to separate chemistry generalisation from laboratory generalisation.
+    "assay_group",
+    "scaffold_assay_group",
+]
 
 DEFAULT_FRACTIONS: Final[tuple[float, float, float]] = (0.8, 0.1, 0.1)
 FRACTION_TOLERANCE: Final[float] = 1e-6
@@ -56,13 +74,46 @@ ACYCLIC_SENTINEL: Final[str] = ""
 class SplitResult:
     """Index arrays for one train/validation/test partition, plus its diagnostics."""
 
-    train_idx: np.ndarray
-    valid_idx: np.ndarray
-    test_idx: np.ndarray
+    train_idx: IntArray
+    valid_idx: IntArray
+    test_idx: IntArray
     strategy: SplitStrategy
     seed: int | None
     n_scaffolds: int
     scaffold_overlap: int
+
+    # --- grouped-split diagnostics (phase 2) ------------------------------------
+    # Defaulted so every existing caller is unaffected.  A scaffold split leaves
+    # these at zero; a grouped split fills them in, and they are the numbers that
+    # say whether the grouping was feasible at all.
+    n_groups: int = 0
+    """Number of atomic, unsplittable groups the partition was built from."""
+
+    group_overlap: int = 0
+    """Groups straddling two folds.  Zero by construction; computed, not assumed."""
+
+    largest_group_fraction: float = 0.0
+    """Share of the dataset in the single largest group.
+
+    The binding constraint on a grouped split.  If one connected component holds, say,
+    60% of the data, then no 80/10/10 partition respecting it exists and the split is
+    infeasible -- which is a finding about the data, not a bug.
+    """
+
+    @property
+    def grouping_is_degenerate(self) -> bool:
+        """True when one group is so large that the held-out folds are only leftovers.
+
+        A split can respect its grouping perfectly and still be uninformative.  If a
+        single group holds more than half the data it must land in the training fold,
+        and the test fold is then built entirely from the small groups -- which differ
+        systematically from the large ones, so the score does not estimate performance
+        on the dataset as a whole.
+
+        Reported rather than raised: it is a true property of the data, and the right
+        response is to say so beside the number rather than suppress either.
+        """
+        return self.largest_group_fraction > 0.5
 
     def __post_init__(self) -> None:
         sizes = [len(self.train_idx), len(self.valid_idx), len(self.test_idx)]
@@ -76,7 +127,7 @@ class SplitResult:
     def sizes(self) -> tuple[int, int, int]:
         return len(self.train_idx), len(self.valid_idx), len(self.test_idx)
 
-    def class_balance(self, labels: np.ndarray) -> dict[str, float]:
+    def class_balance(self, labels: FloatArray) -> dict[str, float]:
         """Positive rate in each fold.  A large gap means the split is unusable."""
         labels = np.asarray(labels)
         return {
@@ -141,7 +192,7 @@ def scaffold_split(
     *,
     fractions: tuple[float, float, float] = DEFAULT_FRACTIONS,
     strategy: SplitStrategy = "scaffold",
-    labels: np.ndarray | pd.Series | None = None,
+    labels: FloatArray | pd.Series | None = None,
     seed: int | None = None,
 ) -> SplitResult:
     """Partition molecules into train/validation/test by scaffold.
@@ -221,17 +272,17 @@ def _shuffle_within_size_bands(
             band.append(group)
             current_size = len(group)
             continue
-        rng.shuffle(band)  # type: ignore[arg-type]
+        rng.shuffle(band)
         out.extend(band)
         band = [group]
         current_size = len(group)
-    rng.shuffle(band)  # type: ignore[arg-type]
+    rng.shuffle(band)
     out.extend(band)
     return out
 
 
 def _order_for_stratification(
-    members: list[list[int]], labels: np.ndarray, seed: int | None
+    members: list[list[int]], labels: FloatArray, seed: int | None
 ) -> list[list[int]]:
     """Interleave positive-rich and positive-poor groups.
 
@@ -241,7 +292,7 @@ def _order_for_stratification(
     """
     rng = np.random.default_rng(seed)
     rates = [(float(labels[g].mean()), len(g), g) for g in members]
-    rng.shuffle(rates)  # type: ignore[arg-type]
+    rng.shuffle(rates)
     rates.sort(key=lambda t: (-t[0], -t[1]))
     ordered: list[list[int]] = []
     left, right = 0, len(rates) - 1
@@ -263,6 +314,7 @@ def _scaffold_overlap(
     evaluation rests on.  A non-zero value means the split is leaking and every number
     downstream is inflated.
     """
+
     def keys(idx: list[int]) -> set[str]:
         return {scaffolds[i] for i in idx if scaffolds[i]}
 
@@ -270,7 +322,7 @@ def _scaffold_overlap(
     return len((train_k & valid_k) | (train_k & test_k) | (valid_k & test_k))
 
 
-def _log_split(result: SplitResult, labels: np.ndarray | pd.Series | None) -> None:
+def _log_split(result: SplitResult, labels: FloatArray | pd.Series | None) -> None:
     n_train, n_valid, n_test = result.sizes
     total = max(n_train + n_valid + n_test, 1)
     logger.info(
@@ -308,7 +360,7 @@ def repeated_scaffold_splits(
     n_repeats: int = 5,
     base_seed: int = 42,
     fractions: tuple[float, float, float] = DEFAULT_FRACTIONS,
-    labels: np.ndarray | pd.Series | None = None,
+    labels: FloatArray | pd.Series | None = None,
 ) -> list[SplitResult]:
     """Generate independent scaffold splits for a variance estimate.
 

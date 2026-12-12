@@ -1,0 +1,285 @@
+{
+  "generated_at": "2026-12-11T18:19:21.825927+00:00",
+  "target_organism": "Plasmodium falciparum",
+  "seed": 42,
+  "q1_raw": {
+    "n_records": 81387,
+    "n_unique_molecules": 45827,
+    "n_unique_assays": 5497,
+    "n_unique_targets": 44,
+    "standard_type_counts": {
+      "IC50": 49761,
+      "EC50": 17522,
+      "XC50": 13435,
+      "Ki": 602,
+      "Kd": 67
+    },
+    "assay_type_counts": {
+      "F": 78124,
+      "B": 3263
+    },
+    "relation_counts": {
+      "=": 81387
+    }
+  },
+  "q3_replicate_noise": {
+    "n_molecules_total": 36746,
+    "n_molecules_with_replicates": 15223,
+    "replicate_fraction": 0.4142763838240897,
+    "median_spread_log_units": 0.3000000000000007,
+    "mean_spread_log_units": 0.504448531826841,
+    "p90_spread_log_units": 1.1999999999999993,
+    "frac_replicates_disagreeing_gt_1_log": 0.13256256979570388,
+    "pooled_sd_log_units": 0.4528339906120311,
+    "frac_within_1sd_of_threshold": 0.4212975561965928,
+    "note": "42.1% of molecules lie within one replicate-SD (0.45 log units) of the pChEMBL=6.0 cut; their binary label is partly noise. This bounds attainable accuracy from above."
+  },
+  "q2_cleaning_audit": {
+    "rows_in": 81387,
+    "dropped_censored": 0,
+    "dropped_missing_potency": 0,
+    "dropped_out_of_range": 0,
+    "dropped_unparseable": 13167,
+    "dropped_mw_window": 976,
+    "discarded_conflicting": 2018,
+    "merged_replicates": 13205,
+    "rows_out": 34728,
+    "retention_rate": 0.426702053153452
+  },
+  "q2_threshold_sensitivity": [
+    {
+      "threshold": 4.0,
+      "n_active": 34727,
+      "positive_rate": 0.9999712047915227,
+      "imbalance_ratio": 2.8796037665217265e-05
+    },
+    {
+      "threshold": 4.25,
+      "n_active": 34314,
+      "positive_rate": 0.9880787836903939,
+      "imbalance_ratio": 0.012065046336772163
+    },
+    {
+      "threshold": 4.5,
+      "n_active": 33630,
+      "positive_rate": 0.9683828610919143,
+      "imbalance_ratio": 0.032649420160570916
+    },
+    {
+      "threshold": 4.75,
+      "n_active": 32621,
+      "positive_rate": 0.9393284957383091,
+      "imbalance_ratio": 0.06459029459550596
+    },
+    {
+      "threshold": 5.0,
+      "n_active": 31235,
+      "positive_rate": 0.8994183367887584,
+      "imbalance_ratio": 0.11182967824555787
+    },
+    {
+      "threshold": 5.25,
+      "n_active": 29242,
+      "positive_rate": 0.8420294862934807,
+      "imbalance_ratio": 0.18760686683537378
+    },
+    {
+      "threshold": 5.5,
+      "n_active": 27086,
+      "positive_rate": 0.7799470168164018,
+      "imbalance_ratio": 0.2821383740677841
+    },
+    {
+      "threshold": 5.75,
+      "n_active": 24865,
+      "positive_rate": 0.7159928587882977,
+      "imbalance_ratio": 0.3966619746631812
+    },
+    {
+      "threshold": 6.0,
+      "n_active": 21268,
+      "positive_rate": 0.6124164938954157,
+      "imbalance_ratio": 0.6328756817754373
+    },
+    {
+      "threshold": 6.25,
+      "n_active": 14411,
+      "positive_rate": 0.41496774936650543,
+      "imbalance_ratio": 1.4098258274928874
+    },
+    {
+      "threshold": 6.5,
+      "n_active": 11234,
+      "positive_rate": 0.32348537203409355,
+      "imbalance_ratio": 2.0913298914011036
+    },
+    {
+      "threshold": 6.75,
+      "n_active": 8525,
+      "positive_rate": 0.24547915226906242,
+      "imbalance_ratio": 3.07366568914956
+    },
+    {
+      "threshold": 7.0,
+      "n_active": 6386,
+      "positive_rate": 0.18388620133609768,
+      "imbalance_ratio": 4.438145944253054
+    },
+    {
+      "threshold": 7.25,
+      "n_active": 4848,
+      "positive_rate": 0.13959917069799585,
+      "imbalance_ratio": 6.163366336633663
+    },
+    {
+      "threshold": 7.5,
+      "n_active": 3472,
+      "positive_rate": 0.09997696383321815,
+      "imbalance_ratio": 9.002304147465438
+    },
+    {
+      "threshold": 7.75,
+      "n_active": 2503,
+      "positive_rate": 0.07207440681870536,
+      "imbalance_ratio": 12.874550539352777
+    },
+    {
+      "threshold": 8.0,
+      "n_active": 1789,
+      "positive_rate": 0.05151462796590647,
+      "imbalance_ratio": 18.41196198993851
+    },
+    {
+      "threshold": 8.25,
+      "n_active": 1162,
+      "positive_rate": 0.033460032250633494,
+      "imbalance_ratio": 28.886402753872634
+    },
+    {
+      "threshold": 8.5,
+      "n_active": 722,
+      "positive_rate": 0.02079014052061737,
+      "imbalance_ratio": 47.09972299168975
+    },
+    {
+      "threshold": 8.75,
+      "n_active": 352,
+      "positive_rate": 0.0101359133840129,
+      "imbalance_ratio": 97.6590909090909
+    },
+    {
+      "threshold": 9.0,
+      "n_active": 196,
+      "positive_rate": 0.005643860861552638,
+      "imbalance_ratio": 176.18367346938774
+    }
+  ],
+  "q4_scaffolds": {
+    "n_molecules": 34728,
+    "n_scaffolds": 16844,
+    "molecules_per_scaffold_mean": 2.0617430539064356,
+    "largest_scaffold_size": 452,
+    "largest_scaffold_share": 0.013015434231743837,
+    "singleton_scaffold_fraction": 0.7398480170980765,
+    "acyclic_fraction": 0.007170006910850035,
+    "n_scaffolds_covering_50pct": 2062,
+    "n_scaffolds_covering_80pct": 9899,
+    "gini": 0.46157512778617404
+  },
+  "q5_assay_heterogeneity": {
+    "n_assays": 5329,
+    "n_assays_ge_50_records": 117,
+    "largest_assay_share": 0.12018916185830707,
+    "between_assay_mean_sd": 0.8227225420297214,
+    "within_assay_mean_sd": 0.7148510241551639,
+    "icc_approx": 0.5698133584843116,
+    "note": "icc_approx is the share of potency variance attributable to which assay a record came from. Above ~0.3 the assay is a serious confounder and grouped splitting by assay should be considered alongside scaffold splitting."
+  },
+  "q6_baselines": [
+    {
+      "split": "random",
+      "model": "majority_baseline",
+      "roc_auc": 0.5,
+      "pr_auc": 0.6196372012669162,
+      "n_train": 27782,
+      "n_test": 3473,
+      "test_positive_rate": 0.6196372012669162,
+      "train_positive_rate": 0.6128428478871212,
+      "scaffold_overlap": 1341,
+      "fit_seconds": 0.0
+    },
+    {
+      "split": "random",
+      "model": "logistic",
+      "roc_auc": 0.802297530033854,
+      "pr_auc": 0.8591630667485276,
+      "n_train": 27782,
+      "n_test": 3473,
+      "test_positive_rate": 0.6196372012669162,
+      "train_positive_rate": 0.6128428478871212,
+      "scaffold_overlap": 1341,
+      "fit_seconds": 12.9
+    },
+    {
+      "split": "random",
+      "model": "random_forest",
+      "roc_auc": 0.8726472073932949,
+      "pr_auc": 0.9135385899551088,
+      "n_train": 27782,
+      "n_test": 3473,
+      "test_positive_rate": 0.6196372012669162,
+      "train_positive_rate": 0.6128428478871212,
+      "scaffold_overlap": 1341,
+      "fit_seconds": 76.9
+    },
+    {
+      "split": "scaffold",
+      "model": "majority_baseline",
+      "roc_auc": 0.5,
+      "pr_auc": 0.5997696515980421,
+      "n_train": 27782,
+      "n_test": 3473,
+      "test_positive_rate": 0.5997696515980421,
+      "train_positive_rate": 0.6167302570009359,
+      "scaffold_overlap": 0,
+      "fit_seconds": 0.1
+    },
+    {
+      "split": "scaffold",
+      "model": "logistic",
+      "roc_auc": 0.7276208222092513,
+      "pr_auc": 0.798218435250167,
+      "n_train": 27782,
+      "n_test": 3473,
+      "test_positive_rate": 0.5997696515980421,
+      "train_positive_rate": 0.6167302570009359,
+      "scaffold_overlap": 0,
+      "fit_seconds": 11.8
+    },
+    {
+      "split": "scaffold",
+      "model": "random_forest",
+      "roc_auc": 0.808038350884343,
+      "pr_auc": 0.8629156181665728,
+      "n_train": 27782,
+      "n_test": 3473,
+      "test_positive_rate": 0.5997696515980421,
+      "train_positive_rate": 0.6167302570009359,
+      "scaffold_overlap": 0,
+      "fit_seconds": 74.1
+    }
+  ],
+  "q6_leakage_gap": {
+    "random_split_auc": 0.8726472073932949,
+    "scaffold_split_auc": 0.808038350884343,
+    "optimism_from_random_split": 0.06460885650895198,
+    "note": "A random split overstates random-forest ROC-AUC by 0.065. Any published number that used a random split is inflated by roughly this much on this data, which is why the project's 0.80 target is set against the scaffold split."
+  },
+  "contract_constants": {
+    "PCHEMBL_MIN": 0.0,
+    "PCHEMBL_MAX": 14.0,
+    "MW_MIN": 100.0,
+    "MW_MAX": 900.0,
+    "DEFAULT_ACTIVITY_THRESHOLD": 6.0
+  }
+}

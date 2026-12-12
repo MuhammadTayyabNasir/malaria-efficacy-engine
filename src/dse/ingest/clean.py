@@ -11,9 +11,9 @@ Rules applied, in order
 ``C1``  Parse the SMILES with RDKit; drop what will not parse.
 ``C2``  Standardise: strip salts, neutralise charges, canonicalise tautomer-insensitively,
         and emit a canonical SMILES plus an InChIKey as the molecular identity.
-``C3``  Drop censored relations (``>``, ``<``, ``>=``, ``<=``, ``~``).  A ">10 uM" record
-        says "inactive" but carries no usable number, and silently treating the bound as
-        a measurement inflates the inactive class with fake precision.
+``C3``  Interpret censored relations (``>``, ``<``, ``>=``, ``<=``).  A ">10 uM" record
+        says "inactive"; see :mod:`dse.ingest.censoring` for the arithmetic and
+        :data:`CensoredHandling` for the policy.
 ``C4``  Drop pChEMBL values outside the physically meaningful window.
 ``C5``  Drop molecules outside the molecular-weight window; these are usually polymers,
         peptide mixtures or registration artefacts rather than small-molecule drugs.
@@ -21,16 +21,29 @@ Rules applied, in order
         averaged; replicates that disagree by more than ``max_duplicate_spread`` log
         units are discarded entirely rather than averaged, because the mean of two
         contradictory measurements is a number that no experiment produced.
-``C7``  Label: active when pChEMBL >= threshold.
+``C7``  Label: active when pChEMBL >= threshold, or when a censored bound proves it.
+
+Why C3 changed in phase 2
+-------------------------
+It used to read "drop censored relations", and that one line was the largest threat to
+this project's external validity.  Measured against the real data it deleted every
+record of the form "tested, did not work", because ChEMBL stores no ``pchembl_value``
+for a bounded result -- leaving a dataset that was 65% active when the truth of
+antimalarial screening is the reverse.  The default is now to *recover* a label from
+the bound wherever the bound is decisive, and to count the rest.  ``CensoredHandling.DROP``
+reproduces the old behaviour for comparison, which is how the effect gets measured
+rather than asserted.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from dse.contracts.schemas import (
@@ -41,12 +54,30 @@ from dse.contracts.schemas import (
     PCHEMBL_MIN,
     CleanBioactivitySchema,
     CleaningReport,
+    LabelSource,
+)
+from dse.ingest.censoring import (
+    LOWER_BOUND_RELATIONS,
+    MASS_CONCENTRATION_UNIT,
+    UPPER_BOUND_RELATIONS,
+    CensoredOutcome,
+    derive_censored_labels,
+    derive_exact_pchembl,
+    summarise_outcomes,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
     from rdkit.Chem import Mol
 
 logger = logging.getLogger(__name__)
+
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+StandardisedMolecules = dict[str, tuple[str, str, float] | None]
+
 
 #: Relations that denote a bounded, not an exact, measurement.
 CENSORED_RELATIONS: Final[frozenset[str]] = frozenset({">", "<", ">=", "<=", "~", ">>", "<<"})
@@ -55,6 +86,27 @@ CENSORED_RELATIONS: Final[frozenset[str]] = frozenset({">", "<", ">=", "<=", "~"
 #: One log unit is a tenfold disagreement in potency.  Replicates that disagree by more
 #: than that are not replicates.
 DEFAULT_MAX_DUPLICATE_SPREAD: Final[float] = 1.0
+
+#: An InChIKey is always 27 characters: 14-10-1 blocks joined by hyphens.
+INCHIKEY_LENGTH: Final[int] = 27
+
+
+class CensoredHandling(StrEnum):
+    """What to do with a bounded measurement."""
+
+    LABEL = "label"
+    """Recover a label wherever the bound is decisive against the threshold.
+
+    The default, and the phase-2 correction.  Restores the inactive class that the
+    original filter deleted.
+    """
+
+    DROP = "drop"
+    """Discard every censored record, counting it.
+
+    The phase-1 behaviour, kept so the selection bias can be re-measured on demand
+    instead of being taken on trust.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +119,30 @@ class CleaningConfig:
     pchembl_min: float = PCHEMBL_MIN
     pchembl_max: float = PCHEMBL_MAX
     max_duplicate_spread: float = DEFAULT_MAX_DUPLICATE_SPREAD
-    drop_censored: bool = True
+    censored_handling: CensoredHandling = CensoredHandling.LABEL
+    recover_exact_pchembl: bool = True
+    """Compute pChEMBL for exact measurements where ChEMBL left the field null.
+
+    On by default, because leaving it off discards 75% of the available records --
+    306,889 of 410,250 on the *P. falciparum* pull -- and that population is 10.9%
+    active against 63.7% in the subset ChEMBL happened to convert.  Excluding it is
+    what made the dataset look active-heavy.
+
+    The derivation is validated against ChEMBL's own arithmetic to within 0.0055 log
+    units; see :func:`dse.ingest.censoring.derive_exact_pchembl`.  Set it False to
+    reproduce the narrower, curated-only dataset for comparison -- the recovered rows
+    are mostly high-throughput ``Potency`` screens and change the dataset's character,
+    so both views are worth reporting.
+    """
+
+    accept_approximate: bool = False
+    """Whether ``~`` ("approximately") counts as a measurement.
+
+    Off by default.  ChEMBL uses it for values the depositor was unwilling to state
+    exactly, and promoting them to point estimates adds precision the source declined
+    to claim.
+    """
+
     strip_salts: bool = True
 
     def __post_init__(self) -> None:
@@ -92,9 +167,7 @@ def _require_rdkit() -> None:
         ) from exc
 
 
-def standardise_molecule(
-    smiles: str, *, strip_salts: bool = True
-) -> tuple[str, str, float] | None:
+def standardise_molecule(smiles: str, *, strip_salts: bool = True) -> tuple[str, str, float] | None:
     """Standardise one SMILES.
 
     Returns ``(canonical_smiles, inchikey, molecular_weight)``, or ``None`` when the
@@ -127,16 +200,300 @@ def standardise_molecule(
         canonical = Chem.MolToSmiles(mol, canonical=True)
         inchikey = Chem.MolToInchiKey(mol)
         weight = float(Descriptors.MolWt(mol))
-    except Exception:  # noqa: BLE001 - RDKit raises a wide family of C++ exceptions
+    except Exception:
         logger.debug("Standardisation failed for SMILES %r", smiles[:120])
         return None
 
-    if not canonical or not inchikey or len(inchikey) != 27:
+    if not canonical or not inchikey or len(inchikey) != INCHIKEY_LENGTH:
         return None
     return canonical, inchikey, weight
 
 
-def clean_bioactivity(
+def _record_censoring_counts(report: CleaningReport, verdicts: pd.DataFrame) -> None:
+    """Copy the censoring verdict tally onto the report."""
+    summary = summarise_outcomes(verdicts)
+    report.censored_labelled_inactive = summary[str(CensoredOutcome.INACTIVE)]
+    report.censored_labelled_active = summary[str(CensoredOutcome.ACTIVE)]
+    report.censored_indeterminate = summary[str(CensoredOutcome.INDETERMINATE)]
+    report.censored_unconvertible_units = summary[str(CensoredOutcome.UNCONVERTIBLE_UNITS)]
+    report.censored_malformed = summary[str(CensoredOutcome.MALFORMED)]
+    report.censored_out_of_range = summary[str(CensoredOutcome.BOUND_OUT_OF_RANGE)]
+    report.censored_approximate = summary[str(CensoredOutcome.APPROXIMATE)]
+    report.censored_total = sum(
+        count
+        for outcome, count in summary.items()
+        if outcome not in {str(CensoredOutcome.NOT_CENSORED), str(CensoredOutcome.APPROXIMATE)}
+    )
+
+
+def _standardise_smiles(
+    smiles: pd.Series, *, strip_salts: bool, lookup: StandardisedMolecules
+) -> None:
+    """Cache standardisation for each distinct structure needed by cleaning."""
+    for smiles_text in smiles.dropna().astype(str).unique():
+        if smiles_text not in lookup:
+            lookup[smiles_text] = standardise_molecule(smiles_text, strip_salts=strip_salts)
+
+
+def _classify_bounds(
+    frame: pd.DataFrame,
+    *,
+    config: CleaningConfig,
+    report: CleaningReport,
+    lookup: StandardisedMolecules,
+) -> pd.DataFrame:
+    """Supply structure-derived weights for mass bounds before applying the potency filters."""
+    weights = None
+    mass_bounds = None
+    if {"smiles", "standard_units", "standard_relation"}.issubset(frame.columns):
+        mass_bounds = frame["standard_units"].astype(str).str.strip().eq(MASS_CONCENTRATION_UNIT)
+        mass_bounds &= (
+            frame["standard_relation"]
+            .astype(str)
+            .str.strip()
+            .isin(UPPER_BOUND_RELATIONS | LOWER_BOUND_RELATIONS)
+        )
+        if mass_bounds.any():
+            smiles = frame["smiles"].where(mass_bounds)
+            _standardise_smiles(smiles, strip_salts=config.strip_salts, lookup=lookup)
+            weights = [
+                None if (molecule := lookup.get(str(value))) is None else molecule[2]
+                for value in smiles
+            ]
+
+    verdicts = derive_censored_labels(
+        frame,
+        threshold=config.activity_threshold,
+        molecular_weights=weights,
+        pchembl_min=config.pchembl_min,
+        pchembl_max=config.pchembl_max,
+    )
+    if mass_bounds is not None:
+        report.censored_mass_bounds_recovered = int(
+            (mass_bounds & verdicts["pchembl_bound"].notna()).sum()
+        )
+    _record_censoring_counts(report, verdicts)
+    return verdicts
+
+
+def _standardise_frame(
+    frame: pd.DataFrame,
+    *,
+    disease_key: str,
+    config: CleaningConfig,
+    report: CleaningReport,
+    lookup: StandardisedMolecules,
+) -> pd.DataFrame:
+    """Apply C1, C2 and C5 to whatever rows survived the potency rules."""
+    _standardise_smiles(frame["smiles"], strip_salts=config.strip_salts, lookup=lookup)
+
+    parsed = frame["smiles"].map(lambda s: lookup.get(str(s)) if pd.notna(s) else None)
+    unparseable = parsed.isna()
+    report.dropped_unparseable_smiles = int(unparseable.sum())
+    frame = frame[~unparseable]
+    parsed = parsed[~unparseable]
+
+    if frame.empty:
+        return frame
+
+    frame = frame.assign(
+        canonical_smiles=[p[0] for p in parsed],
+        inchikey=[p[1] for p in parsed],
+        molecular_weight=[p[2] for p in parsed],
+        disease_key=disease_key,
+    )
+
+    # --- C5: molecular-weight window -------------------------------------------
+    in_window = frame["molecular_weight"].between(config.mw_min, config.mw_max)
+    report.dropped_outside_mw_window = int((~in_window).sum())
+    return frame[in_window]
+
+
+def _resolve_measured(
+    frame: pd.DataFrame, *, config: CleaningConfig, report: CleaningReport
+) -> pd.DataFrame:
+    """C6 and C7 over rows that carry a point potency.
+
+    Returns one row per (inchikey, disease_key), indexed by that pair.
+    """
+    if frame.empty:
+        return pd.DataFrame()
+
+    grouped = frame.groupby(["inchikey", "disease_key"], sort=False)["pchembl_value"].agg(
+        ["mean", "std", "count", "min", "max"]
+    )
+    grouped["std"] = grouped["std"].fillna(0.0)
+    spread = grouped["max"] - grouped["min"]
+
+    conflicting = (grouped["count"] > 1) & (spread > config.max_duplicate_spread)
+    report.discarded_conflicting_duplicates = int(conflicting.sum())
+    report.merged_duplicates = int(((grouped["count"] > 1) & ~conflicting).sum())
+    # Row-level figures too. The group counts above are what a reader wants, but they
+    # cannot be added to the drop counters, so on their own they leave rows_in with an
+    # unexplained remainder.
+    report.rows_in_discarded_conflicting_groups = int(grouped.loc[conflicting, "count"].sum())
+    grouped = grouped[~conflicting]
+    # Rows folded into a surviving representative: everything in a kept group beyond
+    # the one row it emits.
+    report.rows_collapsed_by_dedup = int((grouped["count"] - 1).sum())
+
+    if grouped.empty:
+        return pd.DataFrame()
+
+    return pd.DataFrame(
+        {
+            "pchembl_value": grouped["mean"],
+            "pchembl_bound": np.nan,
+            "n_measurements": grouped["count"].astype(int),
+            "pchembl_stdev": grouped["std"],
+            "activity_label": (grouped["mean"] >= config.activity_threshold).astype(int),
+            "label_source": str(LabelSource.MEASURED),
+            "is_censored": False,
+        },
+        index=grouped.index,
+    )
+
+
+def _resolve_censored(
+    frame: pd.DataFrame, *, measured: pd.DataFrame, report: CleaningReport
+) -> pd.DataFrame:
+    """Collapse decisive bounds to one row per (inchikey, disease_key).
+
+    A molecule can carry several bounds.  When they all point the same way the
+    binding one is kept -- the *smallest* upper bound and the *largest* lower bound,
+    since those are the tightest constraints implied.  When they point both ways the
+    molecule's censored evidence is self-contradictory and is discarded entirely
+    rather than resolved by majority, for the same reason conflicting replicates are
+    discarded in C6.
+    """
+    if frame.empty:
+        return pd.DataFrame()
+
+    keys = ["inchikey", "disease_key"]
+    agg = (
+        frame.assign(bound_only=frame["pchembl_value"].isna())
+        .groupby(keys, sort=False)
+        .agg(
+            label_nunique=("censored_label", "nunique"),
+            activity_label=("censored_label", "first"),
+            n_measurements=("censored_label", "size"),
+            min_bound=("pchembl_bound", "min"),
+            max_bound=("pchembl_bound", "max"),
+            bound_only_rows=("bound_only", "sum"),
+        )
+    )
+
+    conflicting = agg["label_nunique"] > 1
+    report.censored_conflicting_bounds = int(conflicting.sum())
+    report.rows_in_discarded_conflicting_groups += int(
+        agg.loc[conflicting, "bound_only_rows"].sum()
+    )
+    agg = agg[~conflicting]
+    if agg.empty:
+        return pd.DataFrame()
+
+    # Point measurements were already accounted for. Each censored-only resolution
+    # emits one representative, even if all its measurements had conflicting points.
+    collapsed = agg["bound_only_rows"] - (~agg.index.isin(measured.index)).astype(int)
+    report.rows_collapsed_by_dedup += int(collapsed.clip(lower=0).sum())
+    report.rows_in_discarded_conflicting_groups -= int((collapsed < 0).sum())
+
+    inactive = agg["activity_label"] == 0
+    # Upper bounds (inactive) bind at their minimum; lower bounds at their maximum.
+    bound = np.where(inactive, agg["min_bound"], agg["max_bound"])
+
+    return pd.DataFrame(
+        {
+            "pchembl_value": np.nan,
+            "pchembl_bound": bound,
+            "n_measurements": agg["n_measurements"].astype(int),
+            "pchembl_stdev": np.nan,
+            "activity_label": agg["activity_label"].astype(int),
+            "label_source": str(LabelSource.CENSORED_BOUND),
+            "is_censored": True,
+        },
+        index=agg.index,
+    )
+
+
+def _assay_provenance(frame: pd.DataFrame) -> pd.DataFrame:
+    """Per-molecule assay footprint, for the grouped-by-assay split.
+
+    Phase 1 measured an assay ICC of 0.57: most of the variance in potency is
+    explained by which assay a record came from, not by chemistry.  Any split that
+    ignores assay membership therefore leaks laboratory provenance, so the modelling
+    table has to remember which assays each compound was seen in.
+    """
+    keys = ["inchikey", "disease_key"]
+    groups = frame.groupby(keys, sort=False)
+
+    if "assay_id" in frame.columns:
+        assays = groups["assay_id"]
+        primary = assays.agg(lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else None)
+        n_assays = assays.nunique().clip(lower=1).astype(int)
+    else:
+        primary = pd.Series(None, index=groups.size().index, dtype="object")
+        n_assays = pd.Series(1, index=groups.size().index, dtype="int64")
+
+    # True when ANY contributing measurement had its potency derived rather than
+    # supplied by ChEMBL.  "Any" rather than "all" because the useful question
+    # downstream is whether a molecule depends on derived data at all, which is what
+    # a curated-only comparison needs to exclude on.
+    if "potency_derived" in frame.columns:
+        derived = groups["potency_derived"].any()
+    else:
+        derived = pd.Series(False, index=groups.size().index, dtype="bool")
+
+    # Modal endpoint, so screening endpoints can be separated from curated ones.
+    if "standard_type" in frame.columns:
+        endpoint = groups["standard_type"].agg(
+            lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else None
+        )
+    else:
+        endpoint = pd.Series(None, index=groups.size().index, dtype="object")
+
+    return pd.DataFrame(
+        {
+            "primary_assay_id": primary,
+            "n_assays": n_assays,
+            "potency_derived": derived.astype(bool),
+            "standard_type": endpoint,
+        }
+    )
+
+
+def _recover_exact_potency(
+    frame: pd.DataFrame, *, config: CleaningConfig, report: CleaningReport
+) -> pd.DataFrame:
+    """Rule C0: fill in pChEMBL for exact measurements ChEMBL left un-converted.
+
+    Runs before every other rule so that nothing downstream can tell a derived
+    potency from a supplied one -- which is the point, since the derivation is
+    ChEMBL's own arithmetic (agreement within 0.0055 log units over 81,387 records
+    where both exist).  The provenance is still recorded per row, because the
+    recovered population is a different experimental regime and any result that pools
+    it should be reported beside one that does not.
+    """
+    derived = (
+        derive_exact_pchembl(frame, pchembl_min=config.pchembl_min, pchembl_max=config.pchembl_max)
+        if config.recover_exact_pchembl
+        else pd.Series(np.nan, index=frame.index, dtype="float64")
+    )
+    fill = frame["pchembl_value"].isna() & derived.notna()
+    report.pchembl_derived_from_value = int(fill.sum())
+    report.pchembl_derivation_unavailable = int((frame["pchembl_value"].isna() & ~fill).sum())
+    frame["potency_derived"] = fill
+    frame.loc[fill, "pchembl_value"] = derived[fill]
+    if report.pchembl_derived_from_value:
+        logger.info(
+            "Derived pChEMBL for %d rows ChEMBL left null; %d rows still have no potency",
+            report.pchembl_derived_from_value,
+            report.pchembl_derivation_unavailable,
+        )
+    return frame
+
+
+def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can empty the frame
     raw: pd.DataFrame,
     *,
     disease_key: str,
@@ -156,112 +513,149 @@ def clean_bioactivity(
 
     frame = raw.copy()
 
-    # --- C3: censored relations -------------------------------------------------
-    if config.drop_censored:
-        relation = frame["standard_relation"].fillna("=").astype(str).str.strip()
-        censored = relation.isin(CENSORED_RELATIONS)
-        report.dropped_censored_relation = int(censored.sum())
-        frame = frame[~censored]
+    frame = _recover_exact_potency(frame, config=config, report=report)
 
-    # --- C1 precondition: potency present --------------------------------------
-    missing_potency = frame["pchembl_value"].isna()
-    report.dropped_missing_potency = int(missing_potency.sum())
-    frame = frame[~missing_potency]
+    # --- C3: interpret censored relations ---------------------------------------
+    lookup: StandardisedMolecules = {}
+    verdicts = _classify_bounds(frame, config=config, report=report, lookup=lookup)
+    frame[verdicts.columns] = verdicts
 
-    # --- C4: potency in range ---------------------------------------------------
-    in_range = frame["pchembl_value"].between(config.pchembl_min, config.pchembl_max)
+    is_censored_row = frame["censored_outcome"] != str(CensoredOutcome.NOT_CENSORED)
+    usable_bound = frame["censored_label"].notna()
+
+    if config.censored_handling is CensoredHandling.DROP:
+        report.dropped_censored_relation = int(is_censored_row.sum())
+        frame = frame[~is_censored_row]
+        usable_bound = pd.Series(False, index=frame.index)
+    else:
+        # Censored rows that yielded no usable bound are dropped here and counted
+        # above by outcome, so the reader can see exactly why each one failed.
+        drop_unusable = is_censored_row & ~usable_bound
+        report.dropped_censored_relation = int(drop_unusable.sum())
+        frame = frame[~drop_unusable]
+        usable_bound = frame["censored_label"].notna()
+
+    if frame.empty:
+        return _empty_clean_frame(), report
+
+    # --- C1 precondition: a point potency, or a usable bound ---------------------
+    has_potency = frame["pchembl_value"].notna()
+    if not config.accept_approximate:
+        has_potency &= frame["censored_outcome"] != str(CensoredOutcome.APPROXIMATE)
+    keep = has_potency | usable_bound
+    report.dropped_missing_potency = int((~keep).sum())
+    frame = frame[keep]
+    has_potency = has_potency[keep]
+
+    if frame.empty:
+        return _empty_clean_frame(), report
+
+    # --- C4: potency in range (point values only; bounds were range-checked in C3)
+    in_range = ~has_potency | frame["pchembl_value"].between(config.pchembl_min, config.pchembl_max)
     report.dropped_out_of_range = int((~in_range).sum())
     frame = frame[in_range]
+    # No need to re-slice has_potency here: _standardise_frame drops further rows, so
+    # it is recomputed from the surviving frame below. The data-flow analyser caught
+    # this slice as a dead store, which it was.
 
     if frame.empty:
         return _empty_clean_frame(), report
 
-    # --- C1 + C2: parse and standardise ----------------------------------------
-    # Standardise each distinct SMILES once, not once per row.  On the malaria pull
-    # this is roughly a fivefold saving and it keeps the stage inside a coffee break.
-    unique_smiles = frame["smiles"].dropna().unique()
-    logger.info("Standardising %d unique structures from %d rows", len(unique_smiles), len(frame))
-    lookup: dict[str, tuple[str, str, float]] = {}
-    for smi in unique_smiles:
-        result = standardise_molecule(str(smi), strip_salts=config.strip_salts)
-        if result is not None:
-            lookup[str(smi)] = result
-
-    parsed = frame["smiles"].map(lambda s: lookup.get(str(s)) if pd.notna(s) else None)
-    unparseable = parsed.isna()
-    report.dropped_unparseable_smiles = int(unparseable.sum())
-    frame = frame[~unparseable]
-    parsed = parsed[~unparseable]
-
+    # --- C1 + C2 + C5 ------------------------------------------------------------
+    frame = _standardise_frame(
+        frame, disease_key=disease_key, config=config, report=report, lookup=lookup
+    )
     if frame.empty:
         return _empty_clean_frame(), report
 
-    frame = frame.assign(
-        canonical_smiles=[p[0] for p in parsed],
-        inchikey=[p[1] for p in parsed],
-        molecular_weight=[p[2] for p in parsed],
-        disease_key=disease_key,
+    has_potency = frame["pchembl_value"].notna()
+    if not config.accept_approximate:
+        has_potency &= frame["censored_outcome"] != str(CensoredOutcome.APPROXIMATE)
+
+    # --- C6 + C7 -----------------------------------------------------------------
+    measured = _resolve_measured(frame[has_potency], config=config, report=report)
+    censored = _resolve_censored(
+        frame[frame["censored_label"].notna()], measured=measured, report=report
     )
 
-    # --- C5: molecular-weight window -------------------------------------------
-    in_window = frame["molecular_weight"].between(config.mw_min, config.mw_max)
-    report.dropped_outside_mw_window = int((~in_window).sum())
-    frame = frame[in_window]
-
-    if frame.empty:
+    resolved = _combine_resolutions(measured, censored, report=report)
+    if resolved.empty:
         return _empty_clean_frame(), report
 
-    # --- C6: resolve duplicates -------------------------------------------------
-    grouped = frame.groupby(["inchikey", "disease_key"], sort=False)["pchembl_value"].agg(
-        ["mean", "std", "count", "min", "max"]
-    )
-    grouped["std"] = grouped["std"].fillna(0.0)
-    spread = grouped["max"] - grouped["min"]
-
-    conflicting = (grouped["count"] > 1) & (spread > config.max_duplicate_spread)
-    report.discarded_conflicting_duplicates = int(conflicting.sum())
-    report.merged_duplicates = int(((grouped["count"] > 1) & ~conflicting).sum())
-    grouped = grouped[~conflicting]
-
-    if grouped.empty:
-        return _empty_clean_frame(), report
-
-    # One representative row per surviving group; the structure is identical by
-    # construction, so taking the first is safe.
+    # Representative structure and identifiers, plus assay footprint.
     representatives = (
         frame.drop_duplicates(subset=["inchikey", "disease_key"], keep="first")
         .set_index(["inchikey", "disease_key"])
-        .loc[grouped.index]
+        .loc[resolved.index]
     )
+    provenance = _assay_provenance(frame).reindex(resolved.index)
 
     clean = pd.DataFrame(
         {
             "molecule_id": representatives["molecule_id"].to_numpy(),
             "canonical_smiles": representatives["canonical_smiles"].to_numpy(),
-            "inchikey": grouped.index.get_level_values("inchikey").to_numpy(),
-            "disease_key": grouped.index.get_level_values("disease_key").to_numpy(),
-            "pchembl_value": grouped["mean"].to_numpy(),
-            "n_measurements": grouped["count"].astype(int).to_numpy(),
-            "pchembl_stdev": grouped["std"].to_numpy(),
+            "inchikey": resolved.index.get_level_values("inchikey").to_numpy(),
+            "disease_key": resolved.index.get_level_values("disease_key").to_numpy(),
+            "pchembl_value": resolved["pchembl_value"].to_numpy(),
+            "pchembl_bound": resolved["pchembl_bound"].to_numpy(),
+            "n_measurements": resolved["n_measurements"].to_numpy(),
+            "pchembl_stdev": resolved["pchembl_stdev"].to_numpy(),
+            "activity_label": resolved["activity_label"].to_numpy(),
+            "label_source": resolved["label_source"].to_numpy(),
+            "is_censored": resolved["is_censored"].to_numpy(),
+            "primary_assay_id": provenance["primary_assay_id"].to_numpy(),
+            "n_assays": provenance["n_assays"].to_numpy(),
+            "potency_derived": provenance["potency_derived"].to_numpy(),
+            "standard_type": provenance["standard_type"].to_numpy(),
         }
     )
 
-    # --- C7: label ---------------------------------------------------------------
-    clean["activity_label"] = (
-        clean["pchembl_value"] >= config.activity_threshold
-    ).astype(int)
-
     report.rows_out = len(clean)
     logger.info(
-        "Cleaning retained %d of %d rows (%.1f%%); %d actives (%.1f%%)",
+        "Cleaning retained %d of %d rows (%.1f%%); %d actives (%.1f%%); "
+        "%d molecules labelled from bounds alone",
         report.rows_out,
         report.rows_in,
         100 * report.retention_rate,
         int(clean["activity_label"].sum()),
         100 * float(clean["activity_label"].mean()),
+        report.molecules_from_censored_only,
     )
     validated = CleanBioactivitySchema.validate(clean.reset_index(drop=True))
-    return validated, report  # type: ignore[return-value]
+    return validated, report
+
+
+def _combine_resolutions(
+    measured: pd.DataFrame, censored: pd.DataFrame, *, report: CleaningReport
+) -> pd.DataFrame:
+    """Merge measured and censored resolutions, measurement taking precedence.
+
+    A point measurement is strictly more informative than a bound, so where both
+    exist for one molecule the measurement wins.  Disagreements are not silently
+    dropped: they are counted, because a bound that contradicts a measurement is a
+    signal that one of the two assays is wrong and the rate of it is worth watching.
+    """
+    if measured.empty and censored.empty:
+        return pd.DataFrame()
+    if censored.empty:
+        return measured
+    if measured.empty:
+        report.molecules_from_censored_only = len(censored)
+        return censored
+
+    overlap = censored.index.intersection(measured.index)
+    if len(overlap):
+        disagree = (
+            censored.loc[overlap, "activity_label"].to_numpy()
+            != measured.loc[overlap, "activity_label"].to_numpy()
+        )
+        report.censored_conflicting_with_measured = int(disagree.sum())
+
+    censored_only = censored.drop(index=overlap)
+    report.molecules_from_censored_only = len(censored_only)
+    if censored_only.empty:
+        return measured
+    return pd.concat([measured, censored_only])
 
 
 def _empty_clean_frame() -> pd.DataFrame:
@@ -273,11 +667,30 @@ def _empty_clean_frame() -> pd.DataFrame:
             "inchikey": pd.Series(dtype="object"),
             "disease_key": pd.Series(dtype="object"),
             "pchembl_value": pd.Series(dtype="float64"),
+            "pchembl_bound": pd.Series(dtype="float64"),
             "n_measurements": pd.Series(dtype="int64"),
             "pchembl_stdev": pd.Series(dtype="float64"),
             "activity_label": pd.Series(dtype="int64"),
+            "label_source": pd.Series(dtype="object"),
+            "is_censored": pd.Series(dtype="bool"),
+            "primary_assay_id": pd.Series(dtype="object"),
+            "n_assays": pd.Series(dtype="int64"),
+            "potency_derived": pd.Series(dtype="bool"),
+            "standard_type": pd.Series(dtype="object"),
         }
     )
+
+
+def measured_only(frame: pd.DataFrame) -> pd.DataFrame:
+    """Rows that carry a point potency, for regression and for noise analysis.
+
+    The supported way to ask for a numeric target.  Filtering on ``pchembl_value``
+    not being null would work today but would silently start including bounds the day
+    someone decides to impute them, so the intent is expressed once, here.
+    """
+    if frame.empty or "label_source" not in frame.columns:
+        return frame
+    return frame[frame["label_source"] == str(LabelSource.MEASURED)]
 
 
 def class_balance(frame: pd.DataFrame, label_column: str = "activity_label") -> dict[str, float]:
@@ -292,7 +705,7 @@ def class_balance(frame: pd.DataFrame, label_column: str = "activity_label") -> 
     return {"n": n, "positive_rate": rate, "imbalance_ratio": ratio}
 
 
-def pchembl_to_nanomolar(pchembl: float | np.ndarray) -> float | np.ndarray:
+def pchembl_to_nanomolar(pchembl: float | FloatArray) -> float | FloatArray:
     """Invert the pChEMBL transform back to nanomolar, for human-readable output."""
     return 10.0 ** (9.0 - np.asarray(pchembl, dtype=float))
 
@@ -300,9 +713,12 @@ def pchembl_to_nanomolar(pchembl: float | np.ndarray) -> float | np.ndarray:
 __all__ = [
     "CENSORED_RELATIONS",
     "DEFAULT_MAX_DUPLICATE_SPREAD",
+    "INCHIKEY_LENGTH",
+    "CensoredHandling",
     "CleaningConfig",
     "class_balance",
     "clean_bioactivity",
+    "measured_only",
     "pchembl_to_nanomolar",
     "standardise_molecule",
 ]

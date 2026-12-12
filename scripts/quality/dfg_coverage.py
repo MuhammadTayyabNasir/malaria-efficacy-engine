@@ -21,9 +21,25 @@ class Site:
     name: str
     line: int
     column: int
+    #: True when this definition binds an imported name. Kept out of the equality and
+    #: ordering key so a Site stays comparable by position alone, which the graph
+    #: relies on; `compare=False` is what makes that safe.
+    is_import: bool = field(default=False, compare=False)
 
-    def as_json(self) -> dict[str, str | int]:
-        return {"name": self.name, "line": self.line, "column": self.column}
+    def as_json(self) -> dict[str, str | int | bool]:
+        return {
+            "name": self.name,
+            "line": self.line,
+            "column": self.column,
+            "is_import": self.is_import,
+        }
+
+
+#: Names bound by the language or by convention rather than chosen by the author.
+#: An unread `self` or `cls` is not a defect and has no available fix.
+EXCLUDED_FROM_DEAD_STORES: frozenset[str] = frozenset({"_", "self", "cls"})
+
+State: TypeAlias = dict[str, set[Site | None]]
 
 
 @dataclass(frozen=True)
@@ -50,13 +66,14 @@ class Targets:
 class Graph:
     """Lower structured statements to a graph with separate normal and abrupt edges."""
 
-    def __init__(self, function: Function) -> None:
+    def __init__(self, function: Function | ast.Lambda) -> None:
         self.nodes: list[Node] = [Node()]
         self.locals: set[str] = set()
         self.external: set[str] = set()
         self.globals: set[str] = set()
         self.captures: dict[Site, set[str]] = {}
         self.scopes: list[dict[str, str]] = []
+        self.error_target: int | None = None
         stop = self.node(set())
         targets = Targets(stop, stop, stop, stop)
         args = function.args
@@ -65,15 +82,24 @@ class Graph:
         ends = {0}
         for arg in parameters:
             ends = self.access("define", arg.arg, arg, ends)
-        self.connect(self.block(function.body, ends, targets), stop)
+        # A lambda's body is one expression, not a statement list.  Wrapping it in a
+        # Return lets the identical machinery analyse it, so lambda captures and
+        # nested-def captures cannot drift apart.
+        body = (
+            [ast.copy_location(ast.Return(value=function.body), function)]
+            if isinstance(function, ast.Lambda)
+            else function.body
+        )
+        self.connect(self.block(body, ends, targets), stop)
 
     def free_reads(self) -> set[str]:
+        local_keys = self.locals - self.external
         return {
             access.key
             for node in self.nodes
             if (access := node.access) is not None
             and access.kind == "use"
-            and access.key not in (self.locals - self.external)
+            and access.key not in local_keys
             and access.key not in self.globals
         }
 
@@ -88,16 +114,22 @@ class Graph:
         return index
 
     def access(
-        self, kind: Kind, name: str,
+        self,
+        kind: Kind,
+        name: str,
         syntax: ast.expr | ast.stmt | ast.arg | ast.alias | ast.excepthandler | ast.pattern,
-        ends: Frontier, *, enclosing: bool = False
+        ends: Frontier,
+        *,
+        enclosing: bool = False,
     ) -> Frontier:
         key = name
         if not enclosing:
             key = next((scope[name] for scope in reversed(self.scopes) if name in scope), name)
         if kind != "use":
             self.locals.add(key)
-        site = Site(name, syntax.lineno, syntax.col_offset)
+        # ast.alias is the node type for an imported name, which is how an import
+        # binding is told apart from an ordinary assignment at the point of record.
+        site = Site(name, syntax.lineno, syntax.col_offset, isinstance(syntax, ast.alias))
         return {self.node(ends, Access(kind, key, site))}
 
     def expressions(self, expressions: Sequence[ast.AST | None], ends: Frontier) -> Frontier:
@@ -105,26 +137,22 @@ class Graph:
             ends = self.expression(expression, ends)
         return ends
 
-    def expression(self, expression: ast.AST | None, ends: Frontier) -> Frontier:
+    def expression(self, expression: ast.AST | None, ends: Frontier) -> Frontier:  # noqa: PLR0911
         match expression:
             case None:
                 return ends
             case ast.Name(id=name, ctx=ast.Load()):
                 return self.access("use", name, expression, ends)
-            case ast.NamedExpr(target=ast.Name(id=name), value=value):
+            case ast.NamedExpr(target=ast.Name(id=name) as target, value=assigned):
                 return self.access(
-                    "define", name, expression.target, self.expression(value, ends), enclosing=True
+                    "define", name, target, self.expression(assigned, ends), enclosing=True
                 )
             case ast.IfExp(test=test, body=yes, orelse=no):
-                branch = self.expression(test, ends)
-                return self.expression(yes, branch) | self.expression(no, branch)
-            case ast.BoolOp(values=values):
-                branch = self.expression(values[0], ends)
-                exits = set(branch)
-                for value in values[1:]:
-                    branch = self.expression(value, branch)
-                    exits.update(branch)
-                return exits
+                when_true, when_false = self.condition(test, ends)
+                return self.expression(yes, when_true) | self.expression(no, when_false)
+            case ast.BoolOp():
+                when_true, when_false = self.condition(expression, ends)
+                return when_true | when_false
             case ast.Compare(left=left, comparators=comparators):
                 branch = self.expression(left, ends)
                 exits = set()
@@ -134,14 +162,62 @@ class Graph:
                 return exits
             case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
                 return self.comprehension(expression, ends)
-            case ast.Lambda(args=args):
-                return self.expressions([*args.defaults, *args.kw_defaults], ends)
+            case ast.Lambda() as closure:
+                # Defaults are evaluated where the lambda is written.
+                ends = self.expressions([*closure.args.defaults, *closure.args.kw_defaults], ends)
+                # Every name the body captures is a genuine read of the enclosing
+                # binding: the closure holds a reference to it.  Not counting them
+                # reported each captured variable as a dead store -- the very
+                # inconsistency a nested `def` already avoids through `captures`.
+                #
+                # A lambda has no name to hang a deferred capture on, and in practice
+                # it is consumed where it is written (``key=``, ``map``, ``filter``).
+                # So the reads are attributed here.  For a lambda that is stored and
+                # never called this over-counts a read and so loses a true-positive
+                # dead store; reporting a live variable as dead is the worse error of
+                # the two, because it drives someone to delete working code.
+                # Named `captured`, not `key`: the ast.Dict branch below binds `key`
+                # to an `ast.expr`, and reusing one name for two types in the same
+                # function makes this very analyser's job harder as well as mypy's.
+                for captured in sorted(Graph(closure).free_reads()):
+                    ends = self.access("use", captured, closure, ends)
+                return ends
             case ast.Dict(keys=keys, values=values):
                 for key, value in zip(keys, values, strict=True):
                     ends = self.expressions([key, value], ends)
                 return ends
             case _:
-                return self.expressions(list(ast.iter_child_nodes(expression)), ends)
+                evaluated = self.expressions(list(ast.iter_child_nodes(expression)), ends)
+                may_raise = isinstance(
+                    expression, (ast.Call, ast.Attribute, ast.Subscript, ast.BinOp, ast.UnaryOp)
+                )
+                if may_raise and self.error_target is not None:
+                    self.connect(evaluated, self.error_target)
+                return evaluated
+
+    def condition(self, test: ast.expr, ends: Frontier) -> tuple[Frontier, Frontier]:
+        """Keep the bindings made by short-circuit tests on their corresponding edges."""
+        match test:
+            case ast.Constant(value=value):
+                return (ends, set()) if value else (set(), ends)
+            case ast.UnaryOp(op=ast.Not(), operand=operand):
+                when_true, when_false = self.condition(operand, ends)
+                return when_false, when_true
+            case ast.BoolOp(op=ast.And(), values=values):
+                falses: Frontier = set()
+                for operand in values:
+                    ends, failed = self.condition(operand, ends)
+                    falses.update(failed)
+                return ends, falses
+            case ast.BoolOp(op=ast.Or(), values=values):
+                truths: Frontier = set()
+                for operand in values:
+                    passed, ends = self.condition(operand, ends)
+                    truths.update(passed)
+                return truths, ends
+            case _:
+                evaluated = self.expression(test, ends)
+                return evaluated, evaluated
 
     def target(self, target: ast.expr, ends: Frontier, *, kind: Kind = "define") -> Frontier:
         match target:
@@ -157,7 +233,8 @@ class Graph:
                 return self.expression(target, ends)
 
     def comprehension(
-        self, expression: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp,
+        self,
+        expression: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp,
         ends: Frontier,
     ) -> Frontier:
         first, *rest = expression.generators
@@ -169,9 +246,10 @@ class Graph:
             if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
         }
         self.scopes.append(shadow)
-        values = [expression.key, expression.value] if isinstance(expression, ast.DictComp) else [
-            expression.elt
-        ]
+        if isinstance(expression, ast.DictComp):
+            values = [expression.key, expression.value]
+        else:
+            values = [expression.elt]
 
         def clause(index: int, inputs: Frontier) -> Frontier:
             generator = expression.generators[index]
@@ -179,8 +257,8 @@ class Graph:
             head = self.node(ready)
             active = self.target(generator.target, {head})
             for condition in generator.ifs:
-                active = self.expression(condition, active)
-                self.connect(active, head)
+                active, rejected = self.condition(condition, active)
+                self.connect(rejected, head)
             following = (
                 self.expressions(values, active)
                 if index == len(rest)
@@ -194,11 +272,14 @@ class Graph:
         return finished
 
     def block(self, statements: Sequence[ast.stmt], ends: Frontier, targets: Targets) -> Frontier:
+        previous_error_target = self.error_target
+        self.error_target = targets.error
         for statement in statements:
             ends = self.statement(statement, ends, targets)
+        self.error_target = previous_error_target
         return ends
 
-    def statement(  # noqa: PLR0911, PLR0912, PLR0915
+    def statement(  # noqa: PLR0911
         self, statement: ast.stmt, ends: Frontier, targets: Targets
     ) -> Frontier:
         match statement:
@@ -228,8 +309,8 @@ class Graph:
             case ast.Nonlocal(names=names):
                 self.external.update(names)
                 return ends
-            case ast.Import(names=names) | ast.ImportFrom(names=names):
-                for alias in names:
+            case ast.Import(names=aliases) | ast.ImportFrom(names=aliases):
+                for alias in aliases:
                     ends = self.access(
                         "define", alias.asname or alias.name.split(".")[0], alias, ends
                     )
@@ -237,20 +318,22 @@ class Graph:
             case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
                 return self.nested_definition(statement, ends)
             case ast.If(test=test, body=yes, orelse=no):
-                branch = self.expression(test, ends)
-                if isinstance(test, ast.Constant):
-                    yes_ends = self.block(yes, branch if test.value else set(), targets)
-                    no_ends = self.block(no, set() if test.value else branch, targets)
-                    return yes_ends | no_ends
-                return self.block(yes, branch, targets) | self.block(no, branch, targets)
+                when_true, when_false = self.condition(test, ends)
+                return self.block(yes, when_true, targets) | self.block(no, when_false, targets)
+            case ast.Assert(test=test, msg=message):
+                success, failure = self.condition(test, ends)
+                self.connect(self.expression(message, failure), targets.error)
+                return success
             case ast.For() | ast.AsyncFor() | ast.While():
                 return self.loop(statement, ends, targets)
-            case ast.Break() | ast.Continue():
-                self.connect(ends, targets.leave_loop if isinstance(statement, ast.Break)
-                             else targets.repeat_loop)
+            case ast.Break():
+                self.connect(ends, targets.leave_loop)
                 return set()
-            case ast.Return(value=value):
-                self.connect(self.expression(value, ends), targets.stop)
+            case ast.Continue():
+                self.connect(ends, targets.repeat_loop)
+                return set()
+            case ast.Return(value=returned):
+                self.connect(self.expression(returned, ends), targets.stop)
                 return set()
             case ast.Raise(exc=exc, cause=cause):
                 self.connect(self.expressions([exc, cause], ends), targets.error)
@@ -274,9 +357,7 @@ class Graph:
             case _:
                 return self.expressions(list(ast.iter_child_nodes(statement)), ends)
 
-    def nested_definition(
-        self, definition: Function | ast.ClassDef, ends: Frontier
-    ) -> Frontier:
+    def nested_definition(self, definition: Function | ast.ClassDef, ends: Frontier) -> Frontier:
         ends = self.expressions(definition.decorator_list, ends)
         if isinstance(definition, ast.ClassDef):
             ends = self.expressions([*definition.bases, *definition.keywords], ends)
@@ -292,12 +373,7 @@ class Graph:
         after = self.node(set())
         if isinstance(statement, ast.While):
             head = self.node(ends)
-            condition = self.expression(statement.test, {head})
-            if isinstance(statement.test, ast.Constant):
-                entry = condition if statement.test.value else set()
-                exhausted = set() if statement.test.value else condition
-            else:
-                entry = exhausted = condition
+            entry, exhausted = self.condition(statement.test, {head})
         else:
             head = self.node(self.expression(statement.iter, ends))
             entry = self.target(statement.target, {head})
@@ -308,8 +384,13 @@ class Graph:
         return {after}
 
     def try_statement(
-        self, body: list[ast.stmt], handlers: list[ast.ExceptHandler],
-        otherwise: list[ast.stmt], final: list[ast.stmt], ends: Frontier, targets: Targets,
+        self,
+        body: list[ast.stmt],
+        handlers: list[ast.ExceptHandler],
+        otherwise: list[ast.stmt],
+        final: list[ast.stmt],
+        ends: Frontier,
+        targets: Targets,
     ) -> Frontier:
         def route(destination: int) -> int:
             if not final:
@@ -321,16 +402,14 @@ class Graph:
         finished = self.node(set())
         normal = route(finished)
         abrupt = Targets(
-            route(targets.stop), route(targets.error), route(targets.leave_loop),
+            route(targets.stop),
+            route(targets.error),
+            route(targets.leave_loop),
             route(targets.repeat_loop),
         )
         dispatch = self.node(set())
         protected = Targets(abrupt.stop, dispatch, abrupt.leave_loop, abrupt.repeat_loop)
-        start = self.node(ends)
-        first = len(self.nodes)
-        successful = self.block(body, {start}, protected)
-        # An operation in a protected region may throw before its next binding.
-        self.connect({start, *range(first, len(self.nodes))}, dispatch)
+        successful = self.block(body, ends, protected)
         self.connect(self.block(otherwise, successful, abrupt), normal)
         self.connect({dispatch}, abrupt.error)
         for handler in handlers:
@@ -340,6 +419,7 @@ class Graph:
                 self.connect(self.block(handler.body, entry, abrupt), normal)
                 continue
             entry = self.access("define", name, handler, entry)
+
             def clear(destination: int, name: str, handler: ast.ExceptHandler) -> int:
                 cleanup = self.access("delete", name, handler, set())
                 self.connect(cleanup, destination)
@@ -347,10 +427,19 @@ class Graph:
 
             self.connect(
                 self.block(
-                    handler.body, entry,
-                    Targets(*(clear(destination, name, handler) for destination in (
-                        abrupt.stop, abrupt.error, abrupt.leave_loop, abrupt.repeat_loop,
-                    ))),
+                    handler.body,
+                    entry,
+                    Targets(
+                        *(
+                            clear(destination, name, handler)
+                            for destination in (
+                                abrupt.stop,
+                                abrupt.error,
+                                abrupt.leave_loop,
+                                abrupt.repeat_loop,
+                            )
+                        )
+                    ),
                 ),
                 clear(normal, name, handler),
             )
@@ -388,7 +477,6 @@ class Graph:
 def reaching_definitions(graph: Graph) -> tuple[dict[Site, set[Site]], set[Site]]:
     """Propagate may-reach sets including an explicit undefined binding at joins."""
     keys = graph.locals - graph.external
-    State: TypeAlias = dict[str, set[Site | None]]
     incoming: dict[int, State] = {0: {key: {None} for key in keys}}
     queue = deque([0])
     chains: dict[Site, set[Site]] = defaultdict(set)
@@ -417,9 +505,9 @@ def reaching_definitions(graph: Graph) -> tuple[dict[Site, set[Site]], set[Site]
                 state = {**state, access.key: {binding}}
         for successor in node.successors:
             previous = incoming.get(successor)
-            merged = state if previous is None else {
-                key: previous[key] | state[key] for key in keys
-            }
+            merged = (
+                state if previous is None else {key: previous[key] | state[key] for key in keys}
+            )
             if merged != previous:
                 incoming[successor] = merged
                 queue.append(successor)
@@ -435,11 +523,39 @@ class Report:
 
     @property
     def dead_stores(self) -> set[Site]:
-        return {site for site, uses in self.chains.items() if not uses and site.name != "_"}
+        """Definitions that no path ever reads.
+
+        Three kinds of definition are excluded, because flagging them produces false
+        positives that train readers to ignore this report:
+
+        ``_``
+            The conventional throwaway name. Discarding is its purpose.
+
+        ``self`` / ``cls``
+            Bound by the method protocol, not by the author. A ``@classmethod``
+            validator that never touches ``cls`` is correct Python, not a defect, and
+            there is no edit that would silence the warning.
+
+        Imports
+            ``import x`` inside a function is frequently an existence probe or a
+            registration side effect -- ``_require_rdkit`` imports rdkit purely to turn
+            a later, more confusing failure into an early, clear one. Ruff's F401
+            already covers genuinely unused module-level imports, with the nuance to
+            tell the cases apart.
+        """
+        return {
+            site
+            for site, uses in self.chains.items()
+            if not uses and site.name not in EXCLUDED_FROM_DEAD_STORES and not site.is_import
+        }
 
     @property
     def all_defs_coverage(self) -> float:
-        tracked = {site for site in self.chains if site.name != "_"}
+        tracked = {
+            site
+            for site in self.chains
+            if site.name not in EXCLUDED_FROM_DEAD_STORES and not site.is_import
+        }
         return len(tracked - self.dead_stores) / len(tracked) if tracked else 1.0
 
     def as_json(self) -> dict[str, object]:
@@ -491,8 +607,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             filename = path.as_posix()
             results.append({"file": filename, **report.as_json()})
             table.add_row(
-                filename, f"{report.function}:{report.line}", f"{report.all_defs_coverage:.1%}",
-                str(len(report.dead_stores)), str(len(report.use_before_def)),
+                filename,
+                f"{report.function}:{report.line}",
+                f"{report.all_defs_coverage:.1%}",
+                str(len(report.dead_stores)),
+                str(len(report.use_before_def)),
             )
             failed |= bool(report.dead_stores or report.use_before_def)
     print(json.dumps(results, indent=2))
