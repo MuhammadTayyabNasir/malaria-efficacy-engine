@@ -1,6 +1,6 @@
 {
   "id": "justtayyab/malaria-baselines",
-  "title": "Malaria Baselines",
+  "title": "Malaria Baselines: Curated and Delayed-Death qHTS",
   "code_file": "malaria-baselines.py",
   "language": "python",
   "kernel_type": "script",
