@@ -207,11 +207,11 @@ from dse.features.descriptors import describe_feature_block, featurise  # noqa: 
 from dse.features.molecular import murcko_scaffold  # noqa: E402
 from dse.ingest.clean import CleaningConfig, clean_bioactivity  # noqa: E402
 from dse.ingest.regimes import Regime, compare_regimes, regime_summary, split_regimes  # noqa: E402
-from dse.splits.grouped import (
+from dse.splits.grouped import (  # noqa: E402
     InfeasibleGroupingError,
     assay_components,
     grouped_split,
-)  # noqa: E402
+)
 from dse.splits.scaffold import group_by_scaffold, scaffold_split  # noqa: E402
 
 FEATURE_SCHEMA = describe_feature_block(bits=FP_BITS, radius=FP_RADIUS)

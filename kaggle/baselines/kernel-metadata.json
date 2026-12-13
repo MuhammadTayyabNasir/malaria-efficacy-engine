@@ -1,5 +1,5 @@
 {
-  "id": "justtayyab/malaria-baselines",
+  "id": "justtayyab/malaria-baselines-curated-and-delayed-death-qhts",
   "title": "Malaria Baselines: Curated and Delayed-Death qHTS",
   "code_file": "malaria-baselines.py",
   "language": "python",
@@ -10,6 +10,8 @@
   "enable_internet": true,
   "dataset_sources": [],
   "competition_sources": [],
-  "kernel_sources": ["justtayyab/malaria-chembl-censored-recovery"],
+  "kernel_sources": [
+    "justtayyab/malaria-chembl-censored-recovery"
+  ],
   "model_sources": []
 }

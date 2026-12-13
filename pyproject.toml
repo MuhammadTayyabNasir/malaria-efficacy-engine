@@ -127,7 +127,8 @@ omit = ["*/__main__.py"]
 # This meets the 85% target in the NFRs and docs/TEST_STRATEGY.md.  The floor only ever
 # rises: if a change drops coverage the build fails rather than the number quietly
 # sliding.  Measured total at the time of writing: 85.63% over 577 tests.
-fail_under = 85
+# 2026-12-13: 85 -> 88. Measured total at the time of raising the floor: 88.5%.
+fail_under = 88
 show_missing = true
 exclude_lines = [
     "pragma: no cover",
