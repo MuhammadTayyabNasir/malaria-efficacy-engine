@@ -702,3 +702,84 @@ The raw pull gives **56,219** distinct curated molecules. I cannot reconstruct w
 came from, so it is withdrawn rather than explained. The headline task size is 56,219
 distinct molecules before cleaning; the figure after standardisation and deduplication will
 come from the final measurement run and is not yet known.
+
+---
+
+# Phase 3 — the baselines, and the regime split pays for itself
+
+Kernel `malaria-baselines-curated-and-delayed-death-qhts`, **2.47 hours** (my 6–8.5 h
+estimate was pessimistic; feature caching across protocols is why). Full results in
+`artifacts/phase3/baselines.json`. Fold 0 train, fold 1 threshold, fold 2 evaluated once.
+
+## The headline task: curated literature, 48,932 molecules
+
+| Protocol | Role | *n* test | Prev. | Best model | AP | AUROC | MCC |
+|---|---|---|---|---|---|---|---|
+| scaffold | reported | 4,894 | 0.344 | LightGBM | **0.752** | **0.827** | 0.439 |
+| assay_group | reported | 4,893 | 0.459 | LightGBM | **0.793** | **0.816** | 0.510 |
+| random | *leakage reference* | 4,894 | 0.538 | XGBoost | 0.886 | 0.872 | 0.577 |
+| scaffold+assay | *appendix only* | 4,893 | 0.505 | RF | 0.792 | 0.771 | 0.401 |
+
+Majority-class dummy sits at AP = prevalence and AUROC = 0.500 everywhere, as it must.
+
+**Four things this says.**
+
+**1. It beats phase 1 on a harder test.** Phase 1 reported AUROC 0.808 on a *random* split.
+We now have **0.827 on a scaffold split** — a split that withholds whole chemical families.
+Better score, harder exam. That is the first result in this project that is an improvement
+rather than a correction.
+
+**2. We can finally quote our own optimism gap.** Random 0.872 against scaffold 0.827 is a
+gap of **0.045 AUROC**. `EVALUATION_PROTOCOL.md` forbade quoting a gap from the literature
+because no comparable published number exists; this is ours, measured, and it is *modest* —
+smaller than the collapses reported elsewhere. Worth saying plainly: on this dataset,
+random splitting flatters a model by about 4.5 AUROC points, not by tens.
+
+**3. No model beats another.** Random forest, XGBoost and LightGBM are statistically
+indistinguishable — on scaffold their AP intervals are [0.653, 0.825], [0.651, 0.829] and
+[0.664, 0.832]. Per `EVALUATION_PROTOCOL.md` §2 **no model-ranking claim may be made**, and
+none is. This is exactly what ADR-001 predicted from nine prior sources: at this scale the
+representation matters and the learner does not.
+
+**4. The ceiling is not 1.0.** The simulated label-noise ceiling is AUROC **0.944** on
+scaffold. So 0.827 is 88% of what is achievable given the data's own measurement noise, not
+83% of perfection.
+
+## The screening task: and here the separation earns its keep
+
+| Protocol | *n* test | Prev. | Best AP | Best AUROC | Bootstrap clusters |
+|---|---|---|---|---|---|
+| scaffold | 20,309 | 0.097 | 0.134 | **0.592** | **2** |
+| assay_group | 385 | 0.094 | 0.405 | 0.740 | **2** |
+| random | 20,309 | 0.089 | 0.144 | 0.606 | **4** |
+| scaffold+assay | — | — | — | — | *infeasible* |
+
+**The delayed-death campaign is close to unlearnable from structure.** AUROC **0.592** on a
+scaffold split, against 0.827 for curated literature. The models find almost nothing.
+
+This is the strongest vindication the regime split could have got, and it is worth being
+precise about why. The two tasks are not merely *differently calibrated* — one is
+predictable and the other is barely predictable at all. **Pooling them would have produced a
+weighted average dominated by the 79% of molecules that carry almost no learnable signal**,
+and the resulting mediocre number would have looked like a modelling failure rather than a
+dataset-composition artefact. We would have spent the project tuning models against noise.
+
+Two further confirmations that the honesty machinery works:
+
+- **`n_clusters` = 2.** The cluster bootstrap reports that every screening interval rests on
+  *two* independent assay clusters. A molecule-level bootstrap would have produced tight,
+  confident-looking intervals on what is effectively a sample of two. The assay-grouped
+  interval [0.255, 0.525] around a point estimate of 0.405 is the honest picture.
+- **`scaffold_assay_group` returned `infeasible`**, reason: "the largest group holds 203,090
+  of 203,090 items (100.0%)". Predicted in advance — the campaign is four assays, so there is
+  no way to hold assays out. It recorded the reason and continued instead of crashing.
+
+## What this does and does not settle
+
+It does **not** let us position against MalariaFlow's 0.900: our scaffold 0.827 and even our
+leakage-reference 0.872 are below it, but their split protocol is still unretrieved, and a
+random-split 0.900 would not be comparable to our 0.827. That remains the open question.
+
+It does mean the **curated task is the right headline**, that **the representation choice in
+ADR-001 is doing the work**, and that the next gain has to come from a better representation
+or a hybrid model — not from a different tree library.
