@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
-from typing import TypedDict
+from typing import Final, TypedDict
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from sklearn.metrics import average_precision_score, roc_auc_score
+
+#: Smallest float64 step above 1.0. Below this, the exponential rank weighting that
+#: BEDROC is built on collapses to its linear limit, so the alpha -> 0 branch is a real
+#: regime and not a guard. Hoisted to a module constant because it is a fixed property
+#: of the float type rather than something to recompute per call.
+FLOAT64_EPS: Final[float] = float(np.finfo(np.float64).eps)
 
 _Vector = NDArray[np.float64]
 _Metric = Callable[[_Vector, _Vector], float]
@@ -167,7 +173,7 @@ def bedroc(y_true: ArrayLike, scores: ArrayLike, *, alpha: float = 20.0) -> floa
     """
     labels, values = _validate(y_true, scores)
     exponents = _rank_exponents(labels.size, alpha)
-    if alpha < np.finfo(np.float64).eps:
+    if alpha < FLOAT64_EPS:
         # The limiting BEDROC as alpha approaches zero uses linear rank weights.
         weights = -np.arange(labels.size, dtype=np.float64)
     elif alpha < 1:
@@ -327,7 +333,12 @@ def bootstrap_ci(
     labels, values = _validate(y_true, scores)
     if not isinstance(n, (int, np.integer)) or n < 1:
         raise ValueError("n must be a positive integer.")
-    if not 0 < alpha < 1:
+    # NaN is rejected explicitly. The chained `not 0 < alpha < 1` this replaces also
+    # rejected it, but only as a side effect of NaN comparing false both ways -- and the
+    # obvious unchaining, `alpha <= 0 or alpha >= 1`, silently LETS NaN THROUGH, because
+    # both halves are false for NaN. That regression was caught by a test, not by
+    # review. The finiteness check is therefore load-bearing, not decoration.
+    if not math.isfinite(alpha) or alpha <= 0 or alpha >= 1:
         raise ValueError("alpha must be in (0, 1).")
     n_clusters: int | None = None
     cluster_rows: list[NDArray[np.intp]] = []

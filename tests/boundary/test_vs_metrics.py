@@ -435,3 +435,48 @@ def test_validation_refuses_bad_shapes_and_nonbinary_labels(labels, scores, erro
     """Flattening or coercing malformed labels could silently change the ranking population."""
     with pytest.raises(ValueError, match=error):
         roc_auc(labels, scores)
+
+
+class TestConditionsStaticAnalysisMisreads:
+    """Both branches below were reported as constant by SonarQube rule S2583.
+
+    Neither is. The analyser cannot evaluate ``np.finfo`` and misreads Python's chained
+    comparison, so it concluded that one branch was unreachable and that one guard
+    always fired. These tests pin the real behaviour, so that acting on such a report --
+    deleting the "unreachable" limb, or "repairing" the guard -- fails loudly here
+    instead of silently changing a reported metric.
+    """
+
+    def test_tiny_alpha_takes_the_linear_limb(self) -> None:
+        """Alpha below float64 epsilon selects linear weights, not exponential ones."""
+        from dse.eval.metrics import FLOAT64_EPS
+
+        labels = [1, 0, 1, 0, 1, 0, 1, 0]
+        scores = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
+        limit = bedroc(labels, scores, alpha=FLOAT64_EPS / 2)
+        ordinary = bedroc(labels, scores, alpha=0.5)
+        assert math.isfinite(limit)
+        # Distinct values prove the limb is both reachable and doing something.
+        assert limit != pytest.approx(ordinary)
+        # The alpha -> 0 limit weights ranks linearly, which for a perfectly alternating
+        # list is the fraction of actives above the midpoint: 5/8.
+        assert limit == pytest.approx(0.625)
+
+    @pytest.mark.parametrize("alpha", [0.01, 0.05, 0.5, 0.99])
+    def test_bootstrap_accepts_alpha_inside_the_interval(self, alpha: float) -> None:
+        """The guard does not fire for any alpha in (0, 1)."""
+        rng = np.random.default_rng(0)
+        labels = rng.integers(0, 2, size=60)
+        scores = rng.random(60)
+        result = bootstrap_ci(labels, scores, roc_auc, n=25, alpha=alpha, seed=7)
+        assert result["lower"] is not None
+        assert result["upper"] is not None
+        assert result["lower"] <= result["upper"]
+
+    @pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, 1.5, math.inf, math.nan])
+    def test_bootstrap_rejects_alpha_outside_the_interval(self, alpha: float) -> None:
+        """The guard fires for every alpha outside (0, 1), NaN included."""
+        labels = [1, 0, 1, 0, 1, 0]
+        scores = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4]
+        with pytest.raises(ValueError, match="alpha must be in"):
+            bootstrap_ci(labels, scores, roc_auc, n=5, alpha=alpha, seed=1)
