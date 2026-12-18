@@ -260,3 +260,72 @@ served a bot wall. Two anonymous GitHub benchmarks reporting scaffold-split AURO
 not treated as evidence, though the second is a useful illustration that 34.8% of
 random-split test actives had a near-duplicate in training against 3.0% on its hardest
 split.
+
+---
+
+## MalariaFlow's split protocol, retrieved (2026-12-18)
+
+The SSRN preprint (DOI 10.2139/ssrn.4828120) was obtained by the user and read. The split
+protocol, unavailable from the abstract and the blocker on this comparison since phase 2,
+is stated at lines 354–357:
+
+> The model performance of the best algorithm was further evaluated using 10-fold
+> cross-validation, where the dataset was randomly divided into 10 equal-sized subsets
+
+**MalariaFlow is a random split.** There is no scaffold split, no assay-grouped split and no
+temporal split anywhere in its methods. The 0.900 AUROC is therefore a *random-split* number.
+
+### What this does to the comparison
+
+| | Protocol | AUROC |
+|---|---|---|
+| MalariaFlow, best model (FP-GNN) | random 10-fold | 0.900 |
+| Ours, best model (LightGBM) | **random** (leakage reference) | 0.872 |
+| Ours, best model (LightGBM) | **scaffold** | 0.827 |
+| Ours, best model (LightGBM) | **assay-grouped** | 0.816 |
+
+Their 0.900 may be set beside our 0.872 and must **not** be set beside our 0.827. Per
+`EVALUATION_PROTOCOL.md` §4, our random-split figure is a leakage reference and is not
+reportable as a result; so the honest statement is that **the only number of ours comparable
+to theirs is one we decline to report as a result**, and we are 0.028 below it there.
+
+Three further differences matter more than the gap.
+
+**1. Their 0.900 is not one model over 410k molecules.** They partition into **15 screening
+datasets** by parasite strain (*P. yoelii*, *P. berghei*, wild-type *Pf.*, and seven *Pf.*
+mutants: Dd2, 3D7, K1, NF54, FcB1, W2, D6) and life-cycle stage (ABS / LS / SGS), and train
+per dataset. Each model therefore sees far fewer molecules than ours, and the headline is an
+aggregate across small, homogeneous tasks. That is a different problem from the single
+pooled task we report, and it is a defensible design — but it is not our design, and the
+numbers are not interchangeable.
+
+**2. They select on the evaluation metric.** Line 347: "All models were optimized and
+selected based on the AUROC." With no held-out selection fold described, the reported AUROC
+is the quantity the model was chosen to maximise. Our kernel fixes the fold roles before
+splitting — fit on fold 0, threshold on fold 1, evaluate once on fold 2 — precisely to avoid
+this.
+
+**3. Their applicability domain is calibrated on the test set.** Lines 387–389: "the test
+set was employed to ascertain acceptable values for the parameters *k* and *Z*, which were
+subsequently used to calculate the model's AD threshold." The domain that decides which
+predictions are trustworthy is tuned on the data used to measure trustworthiness.
+
+### The standing judgement, revised
+
+Our earlier position was that we could not tell whether MalariaFlow beat us. We now can, and
+the answer is: **not on a comparable protocol, because they did not run one.** This removes
+MalariaFlow as a target to chase and converts it into the central motivation for the work —
+the largest antimalarial ML resource published to date reports a random-split headline, and
+random splitting on this very data flatters a model by 0.045 AUROC (measured, phase 3).
+
+It also sharpens the regime finding. MalariaFlow's sources include the MMV St. Jude set
+(309,474 compounds at a **single fixed concentration**, line 209) alongside curated IC50/EC50
+literature, with per-compound activity values averaged across records (line 193). That is the
+same mixing of screening and curated regimes we found in our own pull — kept in separate
+datasets by subject, but not separated by *measurement regime* within a subject. Whether
+their per-dataset partition happens to separate the regimes is now a concrete, answerable
+question, and is the strongest remaining novelty claim we have.
+
+**Still unverifiable:** no public MalariaFlow repository exists (GitHub search, phase 2d), so
+the 0.900 cannot be reproduced independently. The platform at malariaflow.idruglab.cn serves
+predictions but not training code.
