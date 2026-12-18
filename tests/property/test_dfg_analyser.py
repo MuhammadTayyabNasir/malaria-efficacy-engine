@@ -222,3 +222,84 @@ def test_exact_dfg_findings(
         )
         assert {site["line"] for site in loop_definition["uses"]} == {4, 5}
     assert "All defs" in process.stderr
+
+
+@pytest.mark.parametrize(
+    ("source", "dead", "coverage"),
+    [
+        pytest.param(
+            """
+            def f(used, _ignored):
+                return used
+            """,
+            [],
+            1.0,
+            id="underscore-parameter-is-exempt",
+        ),
+        pytest.param(
+            """
+            def f(used, **_kwargs):
+                return used
+            """,
+            [],
+            1.0,
+            id="underscore-var-keyword-is-exempt",
+        ),
+        pytest.param(
+            """
+            def f(used, *_args):
+                return used
+            """,
+            [],
+            1.0,
+            id="underscore-var-positional-is-exempt",
+        ),
+        pytest.param(
+            """
+            def f(used, ignored):
+                return used
+            """,
+            [("ignored", 1)],
+            0.5,
+            id="parameter-without-underscore-is-still-reported",
+        ),
+        pytest.param(
+            """
+            def f(used):
+                _scratch = used + 1
+                return used
+            """,
+            [("_scratch", 2)],
+            0.5,
+            id="underscore-local-is-still-a-dead-store",
+        ),
+    ],
+)
+def test_deliberately_unused_parameters(
+    source: str,
+    dead: list[tuple[str, int]],
+    coverage: float,
+    tmp_path: Path,
+) -> None:
+    """An underscore parameter disclaims a binding the caller forced on the author.
+
+    A `requests` response hook must accept `**kwargs`; a protocol implementation must
+    accept every argument of the protocol. There is no edit that keeps such code correct
+    and also silences a dead-store warning, so flagging it only teaches readers to
+    ignore this report. The exemption is deliberately narrow: it covers parameters only.
+    A local the author both named and assigned is a real dead store, because deleting
+    the statement is an available fix -- the last two cases pin both halves of that.
+    """
+    (tmp_path / "fixture.py").write_text(dedent(source).lstrip("\n"), encoding="utf-8")
+    process = subprocess.run(
+        [sys.executable, str(SCRIPT), str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "COLUMNS": "160"},
+    )
+    assert process.returncode == int(bool(dead)), process.stderr
+    report = json.loads(process.stdout)[0]
+    assert [(item["name"], item["line"]) for item in report["dead_stores"]] == dead
+    assert report["all_defs_coverage"] == pytest.approx(coverage)

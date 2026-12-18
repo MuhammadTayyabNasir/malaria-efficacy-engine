@@ -707,7 +707,12 @@ def class_balance(frame: pd.DataFrame, label_column: str = "activity_label") -> 
 
 def pchembl_to_nanomolar(pchembl: float | FloatArray) -> float | FloatArray:
     """Invert the pChEMBL transform back to nanomolar, for human-readable output."""
-    return 10.0 ** (9.0 - np.asarray(pchembl, dtype=float))
+    # Annotated through a local rather than returned directly: `float ** ndarray` is
+    # typed as `Any` under some numpy releases and precisely under others, so mypy is
+    # clean here on numpy 2.1 but fails `no-any-return` on the newer numpy CI resolves.
+    # The explicit asarray fixes the type on both.
+    inverted: FloatArray = np.asarray(10.0 ** (9.0 - np.asarray(pchembl, dtype=float)))
+    return inverted
 
 
 __all__ = [

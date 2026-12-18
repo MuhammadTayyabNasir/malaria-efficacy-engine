@@ -25,6 +25,9 @@ class Site:
     #: ordering key so a Site stays comparable by position alone, which the graph
     #: relies on; `compare=False` is what makes that safe.
     is_import: bool = field(default=False, compare=False)
+    #: True when this definition binds a function parameter. Kept out of the equality
+    #: and ordering key for the same reason as `is_import`.
+    is_parameter: bool = field(default=False, compare=False)
 
     def as_json(self) -> dict[str, str | int | bool]:
         return {
@@ -32,12 +35,42 @@ class Site:
             "line": self.line,
             "column": self.column,
             "is_import": self.is_import,
+            "is_parameter": self.is_parameter,
         }
+
+    @property
+    def is_deliberately_unused(self) -> bool:
+        """A parameter the author named to say they will not read it.
+
+        Only parameters qualify. A local `_scratch = compute()` that nothing reads is a
+        real dead store: the author chose both the name and the statement, and deleting
+        the statement is an available fix. A parameter's name and its presence are
+        forced by the caller -- a `requests` response hook must accept `**kwargs` -- so
+        there is no edit that both keeps the code correct and silences the warning.
+        Prefixing with an underscore is how Python says so, and it is the convention
+        ruff's own `dummy-variable-rgx` encodes.
+        """
+        return self.is_parameter and self.name.startswith("_")
 
 
 #: Names bound by the language or by convention rather than chosen by the author.
 #: An unread `self` or `cls` is not a defect and has no available fix.
 EXCLUDED_FROM_DEAD_STORES: frozenset[str] = frozenset({"_", "self", "cls"})
+
+
+def _is_tracked(site: Site) -> bool:
+    """Whether this definition is one the all-defs score should judge.
+
+    The same predicate gates the dead-store set and the denominator of the score, so an
+    excluded definition cannot quietly depress the percentage while being absent from
+    the list of findings that would explain it.
+    """
+    return (
+        site.name not in EXCLUDED_FROM_DEAD_STORES
+        and not site.is_import
+        and not site.is_deliberately_unused
+    )
+
 
 State: TypeAlias = dict[str, set[Site | None]]
 
@@ -129,7 +162,13 @@ class Graph:
             self.locals.add(key)
         # ast.alias is the node type for an imported name, which is how an import
         # binding is told apart from an ordinary assignment at the point of record.
-        site = Site(name, syntax.lineno, syntax.col_offset, isinstance(syntax, ast.alias))
+        site = Site(
+            name,
+            syntax.lineno,
+            syntax.col_offset,
+            isinstance(syntax, ast.alias),
+            isinstance(syntax, ast.arg),
+        )
         return {self.node(ends, Access(kind, key, site))}
 
     def expressions(self, expressions: Sequence[ast.AST | None], ends: Frontier) -> Frontier:
@@ -531,6 +570,11 @@ class Report:
         ``_``
             The conventional throwaway name. Discarding is its purpose.
 
+        ``_``-prefixed parameters
+            A parameter the author named to disclaim. See
+            :attr:`Site.is_deliberately_unused` for why parameters and only parameters
+            get this.
+
         ``self`` / ``cls``
             Bound by the method protocol, not by the author. A ``@classmethod``
             validator that never touches ``cls`` is correct Python, not a defect, and
@@ -543,19 +587,11 @@ class Report:
             already covers genuinely unused module-level imports, with the nuance to
             tell the cases apart.
         """
-        return {
-            site
-            for site, uses in self.chains.items()
-            if not uses and site.name not in EXCLUDED_FROM_DEAD_STORES and not site.is_import
-        }
+        return {site for site, uses in self.chains.items() if not uses and _is_tracked(site)}
 
     @property
     def all_defs_coverage(self) -> float:
-        tracked = {
-            site
-            for site in self.chains
-            if site.name not in EXCLUDED_FROM_DEAD_STORES and not site.is_import
-        }
+        tracked = {site for site in self.chains if _is_tracked(site)}
         return len(tracked - self.dead_stores) / len(tracked) if tracked else 1.0
 
     def as_json(self) -> dict[str, object]:
