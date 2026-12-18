@@ -77,7 +77,7 @@ def test_config_round_trips_through_json() -> None:
             {"metrics": [{"name": "average_precision"}], "thresholds": [0.5]},
             "thresholds and threshold_metrics",
         ),
-        ("source", {"name": "chembl", "params": {"n": float("inf")}}, "JSON compliant"),
+        ("source", {"name": "chembl", "params": {"n": float("inf")}}, "finite number"),
     ],
 )
 def test_invalid_config_fails_at_construction(section: str, value: Any, message: str) -> None:
