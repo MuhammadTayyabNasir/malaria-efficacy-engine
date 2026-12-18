@@ -86,7 +86,7 @@ class FilterNotAppliedError(ChemblError):
     """
 
 
-class _RetryableHTTP(Exception):
+class _RetryableHTTPError(Exception):
     """Internal marker for a response worth retrying."""
 
 
@@ -97,7 +97,9 @@ def _session() -> requests.Session:
 
 
 @retry(
-    retry=retry_if_exception_type((_RetryableHTTP, requests.Timeout, requests.ConnectionError)),
+    retry=retry_if_exception_type(
+        (_RetryableHTTPError, requests.Timeout, requests.ConnectionError)
+    ),
     wait=wait_exponential(multiplier=1.5, min=2, max=60),
     stop=stop_after_attempt(6),
     reraise=True,
@@ -109,7 +111,7 @@ def _get(session: requests.Session, url: str, params: dict[str, Any] | None = No
         retry_after = response.headers.get("Retry-After")
         if retry_after and retry_after.isdigit():
             time.sleep(min(int(retry_after), 60))
-        raise _RetryableHTTP(f"{response.status_code} from {response.url}")
+        raise _RetryableHTTPError(f"{response.status_code} from {response.url}")
     if not response.ok:
         raise ChemblError(f"ChEMBL returned {response.status_code} for {response.url}")
     try:
@@ -125,6 +127,7 @@ def iter_activities(
     page_size: int = DEFAULT_PAGE_SIZE,
     max_records: int | None = None,
     session: requests.Session | None = None,
+    require_pchembl: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Yield raw ChEMBL activity records for one organism.
 
@@ -140,6 +143,20 @@ def iter_activities(
     max_records:
         Stop after this many records.  Present so tests and smoke runs can take a
         small, deterministic slice without hammering EBI.
+    require_pchembl:
+        When true, ask ChEMBL only for records that already carry a ``pchembl_value``.
+
+        **This defaults to false, and the default changed in phase 2.**  Requiring a
+        pChEMBL value looks like a harmless quality filter and is in fact the single
+        largest source of bias in this dataset: ChEMBL computes ``pchembl_value`` only
+        for exact measurements, so the filter silently removes every censored result
+        ("IC50 > 10 uM"), and censored results are overwhelmingly the *inactive*
+        compounds.  Phase 1 ran with this filter on and measured a dataset that was
+        65% active, with ``standard_relation`` 100% ``=`` -- not because screening
+        finds that many hits, but because the filter had deleted the misses.
+
+        Leave it false and let :mod:`dse.ingest.censoring` recover the labels.  Set it
+        true only to reproduce the phase-1 pull for comparison.
     """
     if page_size < 1 or page_size > MAX_PAGE_SIZE:
         raise ValueError(f"page_size must be in [1, {MAX_PAGE_SIZE}], got {page_size}")
@@ -148,20 +165,24 @@ def iter_activities(
 
     owns_session = session is None
     session = session or _session()
-    params: dict[str, Any] = {
+    # Set to None after the first request: every later page carries its own query
+    # string inside page_meta.next, and re-sending params would double-apply them.
+    query: dict[str, Any] = {
         "target_organism": target_organism,
         "standard_type__in": ",".join(standard_types),
-        "pchembl_value__isnull": "false",
         "limit": page_size,
         "offset": 0,
         "format": "json",
     }
+    if require_pchembl:
+        query["pchembl_value__isnull"] = "false"
+    params: dict[str, Any] | None = query
     url = f"{CHEMBL_BASE}/activity.json"
     yielded = 0
     try:
         while url:
             payload = _get(session, url, params=params)
-            params = None  # subsequent pages carry their own query string
+            params = None
             records = payload.get("activities", [])
             if not records:
                 return
@@ -169,7 +190,7 @@ def iter_activities(
                 yield record
                 yielded += 1
                 if max_records is not None and yielded >= max_records:
-                    logger.info("Stopped at max_records=%d for %s", max_records, assay_organism)
+                    logger.info("Stopped at max_records=%d for %s", max_records, target_organism)
                     return
             next_path = (payload.get("page_meta") or {}).get("next")
             url = f"https://www.ebi.ac.uk{next_path}" if next_path else ""
@@ -203,10 +224,7 @@ def assert_filter_applied(frame: pd.DataFrame, *, target_organism: str) -> None:
     ratio = matching / len(observed)
     if ratio < FILTER_MATCH_THRESHOLD:
         contaminants = (
-            observed[observed.str.strip().str.casefold() != wanted]
-            .value_counts()
-            .head(5)
-            .to_dict()
+            observed[observed.str.strip().str.casefold() != wanted].value_counts().head(5).to_dict()
         )
         raise FilterNotAppliedError(
             f"ChEMBL ignored the organism filter: only {ratio:.1%} of {len(observed)} "
@@ -223,7 +241,16 @@ def _normalise_record(record: dict[str, Any], retrieved_at: datetime) -> dict[st
         "source_record_id": str(record.get("activity_id", "")),
         "molecule_id": str(record.get("molecule_chembl_id") or ""),
         "smiles": record.get("canonical_smiles"),
-        "target_organism": record.get("assay_organism") or record.get("target_organism"),
+        # Prefer the field the query actually filtered on.  The order matters and used
+        # to be the other way round, which worked only by accident: on the activity
+        # endpoint ``assay_organism`` is null on every record (verified over 1,000 live
+        # records and all 410,250 in the phase-2 pull), so the ``or`` always fell
+        # through to the right field.  Should ChEMBL ever start populating it -- it is
+        # a real field, just not expanded in this endpoint's response, and it carries
+        # strain-level values like "Plasmodium falciparum 3D7" -- the old order would
+        # have written those here, and assert_filter_applied would then have aborted a
+        # perfectly good pull on a false alarm.  Verify the field that was filtered.
+        "target_organism": record.get("target_organism") or record.get("assay_organism"),
         "assay_id": record.get("assay_chembl_id"),
         "standard_type": record.get("standard_type"),
         "standard_relation": record.get("standard_relation"),
@@ -266,6 +293,7 @@ def fetch_bioactivity(
     page_size: int = DEFAULT_PAGE_SIZE,
     session: requests.Session | None = None,
     verify_filter: bool = True,
+    require_pchembl: bool = False,
 ) -> pd.DataFrame:
     """Fetch activity records for an organism and return them under the raw contract.
 
@@ -285,6 +313,7 @@ def fetch_bioactivity(
             page_size=page_size,
             max_records=max_records,
             session=session,
+            require_pchembl=require_pchembl,
         )
     ]
     if not rows:
@@ -304,7 +333,7 @@ def fetch_bioactivity(
         before,
         len(frame),
     )
-    return RawBioactivitySchema.validate(frame.reset_index(drop=True))  # type: ignore[return-value]
+    return RawBioactivitySchema.validate(frame.reset_index(drop=True))
 
 
 def fetch_many_organisms(
@@ -339,7 +368,7 @@ def fetch_many_organisms(
         return empty_raw_frame()
     combined = pd.concat(non_empty, ignore_index=True)
     combined = combined.drop_duplicates(subset=["source", "source_record_id"], keep="first")
-    return RawBioactivitySchema.validate(combined.reset_index(drop=True))  # type: ignore[return-value]
+    return RawBioactivitySchema.validate(combined.reset_index(drop=True))
 
 
 __all__ = [

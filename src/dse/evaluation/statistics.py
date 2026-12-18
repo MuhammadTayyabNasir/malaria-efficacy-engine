@@ -34,13 +34,22 @@ Holm (1979), *Scandinavian Journal of Statistics* 6(2):65-70.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Final
+from typing import Final
 
 import numpy as np
+import numpy.typing as npt
 from scipy import stats
 
 logger = logging.getLogger(__name__)
+
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+
 
 DEFAULT_ALPHA: Final[float] = 0.05
 DEFAULT_BOOTSTRAP_ROUNDS: Final[int] = 2000
@@ -83,7 +92,7 @@ class ComparisonResult:
 # --------------------------------------------------------------------------------------
 
 
-def _midrank(x: np.ndarray) -> np.ndarray:
+def _midrank(x: FloatArray) -> FloatArray:
     """Rank with ties resolved to their midpoint.
 
     Ties are not a corner case here: fingerprint-based models produce many exactly
@@ -106,8 +115,8 @@ def _midrank(x: np.ndarray) -> np.ndarray:
 
 
 def _structural_components(
-    predictions: np.ndarray, n_pos: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    predictions: FloatArray, n_pos: int
+) -> tuple[FloatArray, FloatArray, FloatArray]:
     """Compute DeLong's V10/V01 structural components for a stack of predictors.
 
     ``predictions`` has shape ``(n_models, n_samples)`` with the positive-class samples
@@ -131,20 +140,20 @@ def _structural_components(
     return aucs, v10, v01
 
 
-def _order_by_label(y_true: np.ndarray, *scores: np.ndarray) -> tuple[np.ndarray, int]:
+def _order_by_label(y_true: FloatArray, *scores: FloatArray) -> tuple[FloatArray, int]:
     """Stack scores with positives first, as DeLong's formulation requires."""
     y_true = np.asarray(y_true).ravel()
     unique = np.unique(y_true)
-    if not np.array_equal(unique, np.array([0, 1])) and not np.array_equal(unique, np.array([0])):
-        if not set(unique.tolist()) <= {0, 1}:
-            raise ValueError(f"y_true must be binary 0/1, found values {unique.tolist()}")
+    observed_labels: set[int] = {int(v) for v in np.asarray(unique).ravel().tolist()}
+    if not observed_labels <= {0, 1}:
+        raise ValueError(f"y_true must be binary 0/1, found values {sorted(observed_labels)}")
     order = np.argsort(-y_true, kind="stable")
     n_pos = int((y_true == 1).sum())
     stacked = np.vstack([np.asarray(s).ravel()[order] for s in scores])
     return stacked, n_pos
 
 
-def delong_roc_variance(y_true: np.ndarray, y_score: np.ndarray) -> tuple[float, float]:
+def delong_roc_variance(y_true: FloatArray, y_score: FloatArray) -> tuple[float, float]:
     """Return ``(auc, variance)`` for a single ROC curve by DeLong's method.
 
     The variance is the proper one for a *single* sample: it accounts for the fact that
@@ -158,9 +167,9 @@ def delong_roc_variance(y_true: np.ndarray, y_score: np.ndarray) -> tuple[float,
 
 
 def delong_roc_test(
-    y_true: np.ndarray,
-    y_score_a: np.ndarray,
-    y_score_b: np.ndarray,
+    y_true: FloatArray,
+    y_score_a: FloatArray,
+    y_score_b: FloatArray,
     *,
     name_a: str = "A",
     name_b: str = "B",
@@ -225,9 +234,9 @@ def delong_roc_test(
 
 
 def bootstrap_metric_ci(
-    y_true: np.ndarray,
-    y_score: np.ndarray,
-    metric: Callable[[np.ndarray, np.ndarray], float],
+    y_true: FloatArray,
+    y_score: FloatArray,
+    metric: Callable[[FloatArray, FloatArray], float],
     *,
     n_rounds: int = DEFAULT_BOOTSTRAP_ROUNDS,
     alpha: float = DEFAULT_ALPHA,
@@ -292,8 +301,8 @@ def bootstrap_metric_ci(
 
 
 def corrected_resampled_ttest(
-    scores_a: np.ndarray,
-    scores_b: np.ndarray,
+    scores_a: FloatArray,
+    scores_b: FloatArray,
     *,
     n_train: int,
     n_test: int,
@@ -357,8 +366,8 @@ def corrected_resampled_ttest(
 
 
 def holm_bonferroni(
-    p_values: list[float] | np.ndarray, alpha: float = DEFAULT_ALPHA
-) -> tuple[np.ndarray, np.ndarray]:
+    p_values: list[float] | FloatArray, alpha: float = DEFAULT_ALPHA
+) -> tuple[BoolArray, FloatArray]:
     """Holm step-down correction.
 
     Returns ``(reject, adjusted_p)``.  Holm is used rather than plain Bonferroni
@@ -383,8 +392,12 @@ def holm_bonferroni(
 
 
 def required_sample_size(
-    auc_null: float = 0.80, auc_alt: float = 0.83, *, positive_rate: float = 0.2,
-    alpha: float = DEFAULT_ALPHA, power: float = 0.80
+    auc_null: float = 0.80,
+    auc_alt: float = 0.83,
+    *,
+    positive_rate: float = 0.2,
+    alpha: float = DEFAULT_ALPHA,
+    power: float = 0.80,
 ) -> int:
     """Test-set size needed to detect an AUC difference, by Hanley-McNeil.
 
