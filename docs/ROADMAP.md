@@ -53,18 +53,29 @@ exercised without new plumbing.
 **Why first:** it is the supervisor's actual question, and it is cheap because the
 machinery exists.
 
-## Phase 5 — Validate against something real
+## Phase 5 — Validate against what actually happened
 
-Hide the known antimalarial drugs — chloroquine, artemisinin, mefloquine, atovaquone,
-lumefantrine, pyrimethamine — from training **entirely**, then check the model ranks them
-near the top of thousands of candidates.
+Full design in [`docs/VALIDATION_DESIGN.md`](VALIDATION_DESIGN.md). Train on data
+published **up to 2010 only**, then score molecules that appeared from 2011 onward, and
+check the answers against history — including ChEMBL's own `max_phase`, which records
+how far each molecule actually got in clinical development.
 
-The holdout must be genuine: most of these are in ChEMBL, so without explicit removal
-the test proves only that the model memorised them.
+Feasibility is confirmed against the live API: 104,377 activities to 2010 and 569,716
+from 2011, and the post-2010 clinical antimalarials are present with their phase
+attached (tafenoquine phase 4, cipargamin, ganaplacide, artefenomel, cabamiquine).
 
-**Why it matters:** it is the one result a non-specialist can verify by reading drug
-names. Benchmark: MAIP achieved ~7× better than random hit rate when tested
-prospectively in a lab.
+This **replaces** the narrower known-drugs holdout previously planned here, which is the
+same instinct with less information.
+
+**Why it matters:** it is a simulation of actually doing drug discovery, and the answers
+genuinely did not exist when the training data was written. It is also the one result a
+non-specialist can check by reading drug names. Benchmark: MAIP achieved ~7× better than
+random hit rate when tested prospectively in a lab.
+
+**Known limits, to be reported with the result:** ChEMBL's year is a publication date,
+not a design date, so this approximates a prospective test rather than being one; the
+qHTS campaign has no date at all, so this runs on the curated task only; and clinical
+advancement depends on safety, pharmacokinetics and funding, not potency alone.
 
 ## Phase 6 — Beat the baseline
 
