@@ -97,8 +97,18 @@ def _session() -> requests.Session:
 
 
 @retry(
+    # ChunkedEncodingError is a RequestException but NOT a ConnectionError, so it has to
+    # be named explicitly or a body that stops arriving mid-stream fails the whole pull
+    # instead of being retried. A GET is idempotent, so retrying a truncated read is
+    # safe. Found by the tuberculosis study, whose larger pull makes it likely; the
+    # malaria pull was simply small enough to get away with it.
     retry=retry_if_exception_type(
-        (_RetryableHTTPError, requests.Timeout, requests.ConnectionError)
+        (
+            _RetryableHTTPError,
+            requests.Timeout,
+            requests.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+        )
     ),
     wait=wait_exponential(multiplier=1.5, min=2, max=60),
     stop=stop_after_attempt(6),

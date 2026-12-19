@@ -619,3 +619,51 @@ def test_empty_raw_frame_matches_the_contract_and_validates() -> None:
     frame = empty_raw_frame()
     assert frame.empty
     assert set(frame.columns) == set(RawBioactivitySchema.to_schema().columns)
+
+
+class _TruncatingSession(_FakeSession):
+    """Raises ChunkedEncodingError on the first call, then behaves normally.
+
+    A body that stops arriving mid-stream is what EBI actually does under load, and it
+    is the failure the tuberculosis pull hit on its first attempt.
+    """
+
+    def get(self, url: str, params: dict[str, Any] | None = None, timeout: float = 0) -> Any:
+        self.calls.append((url, None if params is None else dict(params)))
+        if len(self.calls) == 1:
+            raise requests.exceptions.ChunkedEncodingError(
+                "Connection broken: IncompleteRead(468222 bytes read, 1008955 more expected)"
+            )
+        if not self._responses:
+            raise AssertionError(f"unexpected extra request to {url}")
+        return self._responses.pop(0)
+
+
+def test_a_truncated_body_is_retried_rather_than_fatal() -> None:
+    """ChunkedEncodingError must be retryable.
+
+    It is a RequestException but NOT a ConnectionError, so it has to be named in the
+    retry predicate explicitly. Before it was, a single truncated page failed an entire
+    pull -- and the larger the pull, the likelier that becomes. A GET is idempotent, so
+    retrying is safe.
+    """
+    session = _TruncatingSession([_FakeResponse({"activities": [{"activity_id": 1}]})])
+    patient = _get.retry_with(wait=wait_none(), stop=stop_after_attempt(3))
+    payload = patient(session, "https://fake/activity.json", {"a": 1})
+    assert payload["activities"][0]["activity_id"] == 1
+    assert len(session.calls) == 2, "the truncated attempt should have been retried once"
+
+
+def test_a_truncated_body_still_gives_up_eventually() -> None:
+    """Retrying must not become an infinite loop against a permanently broken stream."""
+
+    class _AlwaysTruncates(_FakeSession):
+        def get(self, url: str, params: dict[str, Any] | None = None, timeout: float = 0) -> Any:
+            self.calls.append((url, None if params is None else dict(params)))
+            raise requests.exceptions.ChunkedEncodingError("always broken")
+
+    session = _AlwaysTruncates([])
+    patient = _get.retry_with(wait=wait_none(), stop=stop_after_attempt(3))
+    with pytest.raises(requests.exceptions.ChunkedEncodingError):
+        patient(session, "https://fake/activity.json", None)
+    assert len(session.calls) == 3

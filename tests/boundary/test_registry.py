@@ -45,3 +45,84 @@ def test_bundled_plugins_are_discoverable() -> None:
     assert available("model") == ("dummy", "lightgbm", "random_forest", "xgboost")
     assert "average_precision" in available("metric")
     assert callable(default_registry.get("metric", "average_precision"))
+
+
+class _HookCapturingSession:
+    """Stands in for a requests Session so the ChEMBL source's hook can be invoked."""
+
+    def __init__(self) -> None:
+        self.hooks: dict[str, list] = {"response": []}
+
+    def __enter__(self) -> _HookCapturingSession:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
+class _BrokenBodyResponse:
+    """A 200 whose body stops arriving when something tries to read it."""
+
+    status_code = 200
+
+    def json(self) -> object:
+        import requests
+
+        raise requests.exceptions.ChunkedEncodingError("Connection broken: IncompleteRead")
+
+
+def test_the_provenance_hook_never_fails_a_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Losing document provenance for one page must not cost the page.
+
+    The ChEMBL source attaches a response hook that reads each body to collect document
+    identifiers, which regime labelling later uses. Reading the body is what makes the
+    hook able to fail at all: a stream that stops early raises ChunkedEncodingError from
+    inside the hook, which escapes *from the hook* rather than from the fetcher, so the
+    fetcher's own backoff never sees it. The hook catches it, the fetcher retries, and
+    provenance for that page is simply absent.
+
+    Found by the tuberculosis study, whose pull is large enough to hit it.
+    """
+    import pandas as pd
+
+    from dse.ingest import chembl as chembl_module
+
+    session = _HookCapturingSession()
+    monkeypatch.setattr(chembl_module, "_session", lambda: session)
+    monkeypatch.setattr(
+        chembl_module,
+        "fetch_bioactivity",
+        lambda **_kwargs: pd.DataFrame({"source_record_id": ["1"]}),
+    )
+
+    default_registry.get("source", "chembl")("Mycobacterium tuberculosis", {})
+
+    assert session.hooks["response"], "the source should install a provenance hook"
+    hook = session.hooks["response"][0]
+    # The assertion is simply that this returns. Before the fix it raised.
+    assert hook(_BrokenBodyResponse()) is None
+
+
+def test_the_provenance_hook_also_survives_a_non_json_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The original ValueError guard must not be lost while widening it."""
+    import pandas as pd
+
+    from dse.ingest import chembl as chembl_module
+
+    class _NotJson:
+        status_code = 200
+
+        def json(self) -> object:
+            raise ValueError("not json")
+
+    session = _HookCapturingSession()
+    monkeypatch.setattr(chembl_module, "_session", lambda: session)
+    monkeypatch.setattr(
+        chembl_module,
+        "fetch_bioactivity",
+        lambda **_kwargs: pd.DataFrame({"source_record_id": ["1"]}),
+    )
+    default_registry.get("source", "chembl")("Mycobacterium tuberculosis", {})
+    assert session.hooks["response"][0](_NotJson()) is None

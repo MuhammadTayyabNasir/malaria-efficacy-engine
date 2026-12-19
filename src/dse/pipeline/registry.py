@@ -87,7 +87,7 @@ available = default_registry.available
 
 @register_source("chembl")
 def _chembl(organism: str, params: dict[str, Any]) -> Any:
-    from requests import Response
+    from requests import RequestException, Response
 
     from dse.ingest.chembl import _session, fetch_bioactivity
 
@@ -99,8 +99,14 @@ def _chembl(organism: str, params: dict[str, Any]) -> Any:
             return
         try:
             payload = response.json()
-        except ValueError:
-            return  # The fetcher owns response diagnostics.
+        except (ValueError, RequestException):
+            # The fetcher owns response diagnostics AND retries. Reading the body here
+            # is what makes this hook able to fail at all: a stream that stops early
+            # raises ChunkedEncodingError, and before this catch existed it escaped
+            # from the hook rather than from the fetcher, so the fetcher's backoff
+            # never saw it. Provenance is an enrichment -- losing it for one page must
+            # never cost the page.
+            return
         for record in payload.get("activities", []):
             activity_id = str(record.get("activity_id", ""))
             documents.setdefault(activity_id, record.get("document_chembl_id"))
