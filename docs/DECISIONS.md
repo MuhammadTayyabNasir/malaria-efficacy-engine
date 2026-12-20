@@ -202,3 +202,48 @@ python scripts/smoke.py
 A clean local `mypy` does **not** prove a clean CI `mypy` when numpy is in the
 signature: `float ** ndarray` types precisely under numpy 2.1.3 and as `Any` under the
 newer numpy CI resolves.
+
+---
+
+## D-12 — The contribution is the epidemiological join, not the activity model
+
+**Decided 20 December 2026.** Predicting whether a molecule kills a parasite in a dish
+is a solved and crowded problem, and it is not what this project is for. The question
+the framework answers is **"will this drug work here, now?"** The activity model is an
+input to that, not the deliverable.
+
+**What this changed.** Two things were found while checking the claim, both verified by
+inspection rather than assumed.
+
+The WHO ingester and both join schemas exist, but `src/dse/pipeline/` contains **zero**
+references to any of them and `StudyConfig` has no epidemiological field. Only
+`scripts/smoke.py` imports `who_gho`. The novel half of the project was built and never
+connected, which means the completeness estimate in `ROADMAP.md` was counting the
+commodity half.
+
+And `JoinedDatasetSchema`, which specifies one row per compound-disease-region triple
+carrying `activity_label`, **cannot work as written**. Dish activity does not vary by
+region, so joining a compound across fifty regions yields fifty identical labels beside
+fifty different epidemiology values. The epidemiological columns carry no information
+about the label, and region frequency becomes an exploitable artefact — D-08 arriving
+by a different door.
+
+**The rule that follows, and it governs the architecture:** epidemiological context is
+informative only when the predicted outcome itself varies by place and time. Dish
+activity does not. Treatment outcome does. So the goal as stated is not a change of
+subject from the proposal — it is what makes the proposal's own join mean anything.
+
+**Consequence for the design.** Four layers: chemistry (built), mechanism (not built,
+and the real hinge, since resistance is mechanism-specific and structure is evidence
+about mechanism), epidemiology (ingester built, unconnected), decision (not built).
+Layer 3 must never reach Layer 1's feature matrix; epidemiology enters only after a
+molecule has been scored on chemistry alone. Concatenating region statistics onto
+fingerprint bits is the exact mistake above.
+
+**Not yet established, and nothing is built until they are:** whether recorded
+treatment-failure data is openly obtainable by region and year, whether resistance
+marker frequencies are available at that granularity, and whether the literature
+already covers geographically-resolved drug prioritisation. The novelty claim is
+**unverified** and is not to be asserted before it is checked.
+
+Full design in [`EPIDEMIOLOGY_JOIN.md`](EPIDEMIOLOGY_JOIN.md).
