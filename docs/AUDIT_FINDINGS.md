@@ -111,3 +111,84 @@ including the log-space mass-concentration fallback and all four strict and non-
 bound rules — in particular the inequality direction whose reversal would silently flip
 every inactive compound to active. And no fit-before-split leakage anywhere:
 featurisation is per-molecule, there is no global imputation, and thresholds are fixed.
+
+---
+
+# Fixes, 22 December 2026
+
+Both defects are fixed. What follows is what changed and what is still outstanding,
+including the numbers that these fixes invalidate.
+
+## 1. The assay footprint is now preserved and grouped on
+
+The clean table carries a new column, **`assay_ids`**: every assay the compound was seen
+in, sorted and `|`-joined. `dse/contracts/assays.py` owns the encoding and refuses an
+identifier containing the separator rather than escaping it, because a mangled identifier
+reintroduces precisely the leak the column exists to prevent.
+
+`primary_assay_id` survives, demoted in its own schema docstring to *reporting only*, and
+`n_assays` with it. Nothing groups on them.
+
+- `splits/grouped.py::assay_components` now takes the footprint, documents why a single
+  identifier is a *different and wrong* grouping rather than a weaker one, and accepts a
+  bare identifier so existing callers still work.
+- `pipeline/registry.py` passes `assay_ids` to both assay splitters and **raises** when
+  the column is absent. There is deliberately no fallback to `primary_assay_id`: a silent
+  fallback is the defect.
+- `pipeline/runner.py::_bootstrap_clusters` takes the connected components of the
+  footprint for the cluster bootstrap. Factorising the column would resample two compounds
+  sharing one assay as independent clusters, which the assay ICC of 0.466 rules out. Both
+  study configurations now set `group_column: assay_ids`.
+- `scripts/smoke.py` now bridges two assays in its fixture. With one assay per compound —
+  as it was — the gate passes on the broken grouping, which is how the defect survived.
+
+### What this invalidates
+
+The phase-3 `assay_group` (AUROC 0.816) and `scaffold_assay_group` (0.771) figures were
+produced by the modal grouping and are **not** the assay-disjoint numbers they were
+presented as. Their confidence intervals used `primary_assay_id` as the cluster id and are
+narrower than the data supports. `artifacts/phase3/baselines.json` states as much in its
+own provenance field.
+
+**No corrected figure is recorded here.** The size of the error depends on how many
+compounds have `n_assays > 1`, which cannot be measured locally because the cleaned table
+is on Kaggle. Scaffold-only and random splits are unaffected.
+
+### The risk that was already named and is now live
+
+`grouped.py`'s module docstring warns that transitive closure over a large public dataset
+tends to produce one giant component, and `InfeasibleGroupingError` names the size rather
+than falling back to a leaking split. Grouping on the real footprint makes that outcome
+possible where the modal grouping hid it. If the re-run raises it, that is the honest
+answer — the data is too connected to support an assay-disjoint split at these fractions —
+and it must be reported as such, not worked around.
+
+## 2. `accept_approximate` now decides something
+
+Rule C3's policy step moved into `clean.py::_apply_censored_policy`. An approximate row
+that carries a point `pchembl_value` is now exempt from the "censored but no usable bound"
+drop when the flag is on, so the flag reaches a frame that still contains the rows it
+governs. With the flag off, behaviour is unchanged: the default dataset is identical.
+
+An approximate row with no point value is still dropped — `~` bounds nothing, so there is
+nothing to admit. `tests/boundary/test_approximate_relations.py` asserts the two settings
+produce different tables, which is the property the flag's existence rests on.
+
+## Regression tests
+
+`tests/boundary/test_assay_footprint.py` (22 tests) and
+`tests/boundary/test_approximate_relations.py` (4). The decisive one is
+`test_a_shared_assay_joins_compounds_whose_modal_assays_differ`, which fails on the old
+grouping. `test_group_overlap_cannot_see_the_defect_so_the_footprint_must_be_checked`
+records why no existing diagnostic caught this: `group_overlap` compares component labels,
+whole components are placed atomically, so it returns zero whatever the labels mean.
+
+Suite: 827 passed, 2 skipped, 2 xfailed. Coverage 90.9%. Ruff, black, mypy and the
+data-flow gate pass. Smoke passes.
+
+## Still outstanding
+
+1. **Measure the scale.** Count compounds with `n_assays > 1` on the cleaned table.
+2. **Re-run phase 3** with the corrected grouping, and publish the comparison rather than
+   quietly replacing the old figures.
+3. The epidemiology layer, the serving layer, and the rest of the review list.

@@ -284,6 +284,13 @@ finding about how connected the data is, not a bug to work around.
 
 ### Measured split geometry (42,507 molecules)
 
+> **Withdrawn, 22 December 2026.** These component counts and group sizes were computed
+> on a single *modal* assay identifier per compound, not on the full assay footprint, so
+> they describe a grouping that does not hold assays out. The fix is recorded in
+> `AUDIT_FINDINGS.md`; the real geometry is unmeasured, and will have **fewer and larger**
+> components than the figures below. Do not quote this table.
+
+
 | Protocol | Groups | Largest group | Group overlap |
 |---|---|---|---|
 | `scaffold` | 20,656 scaffolds | 1.3% | **0** |
@@ -712,6 +719,12 @@ estimate was pessimistic; feature caching across protocols is why). Full results
 `artifacts/phase3/baselines.json`. Fold 0 train, fold 1 threshold, fold 2 evaluated once.
 
 ## The headline task: curated literature, 48,932 molecules
+
+> **`assay_group` and `scaffold+assay` rows withdrawn, 22 December 2026.** Both were
+> produced by a grouping built on a modal assay identifier and are not assay-disjoint;
+> their intervals clustered on the same identifier and are too narrow. See
+> `AUDIT_FINDINGS.md`. The `scaffold` and `random` rows are unaffected.
+
 
 | Protocol | Role | *n* test | Prev. | Best model | AP | AUROC | MCC |
 |---|---|---|---|---|---|---|---|

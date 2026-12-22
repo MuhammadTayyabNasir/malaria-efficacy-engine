@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import joblib
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from dse.pipeline.config import CleaningSettings, MetricConfig, SplitRole, StudyConfig
@@ -166,6 +167,30 @@ def _clean(frame: pd.DataFrame, study: str, settings: CleaningSettings) -> tuple
         settings.strip_salts,
     )
     return clean_bioactivity(frame, disease_key=study, config=config)
+
+
+def _bootstrap_clusters(frame: pd.DataFrame, column: str) -> npt.NDArray[np.int64]:
+    """Cluster labels for the cluster bootstrap, one per test row.
+
+    The assay-footprint column is a *set*, not a label, so its clusters are the
+    connected components of the compound-assay graph -- the same unit the grouped
+    split places atomically.  Factorising it instead would make two compounds that
+    share one assay but differ in another into separate clusters, and the interval
+    would be drawn as though their measurements were independent when the assay ICC
+    of 0.466 says they are not.  Any other column is a plain label and is factorised.
+    """
+    from dse.contracts.assays import ASSAY_SET_COLUMN
+
+    if column == ASSAY_SET_COLUMN:
+        from dse.splits.grouped import assay_components
+
+        return assay_components(frame[column])
+
+    groups, _ = pd.factorize(frame[column])
+    # Treat rows without a cluster identifier as distinct singletons.
+    missing = groups == -1
+    groups[missing] = -np.arange(1, int(missing.sum()) + 1)
+    return np.asarray(groups, dtype=np.int64)
 
 
 class Pipeline:
@@ -472,10 +497,7 @@ class Pipeline:
             groups = None
             if (bootstrap := self.config.evaluation.bootstrap) and bootstrap.group_column:
                 frame = data.frames[key[0]].iloc[splits.partitions[key].test_idx]
-                groups, _ = pd.factorize(frame[bootstrap.group_column])
-                # Treat rows without a cluster identifier as distinct singletons.
-                missing = groups == -1
-                groups[missing] = -np.arange(1, int(missing.sum()) + 1)
+                groups = _bootstrap_clusters(frame, bootstrap.group_column)
             scores[key] = [self._score(prediction, groups) for prediction in predictions]
             rows += sum(len(prediction.labels) for prediction in predictions)
         return Evaluation(roles, scores, trained.skipped), rows, rows

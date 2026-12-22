@@ -247,3 +247,39 @@ already covers geographically-resolved drug prioritisation. The novelty claim is
 **unverified** and is not to be asserted before it is checked.
 
 Full design in [`EPIDEMIOLOGY_JOIN.md`](EPIDEMIOLOGY_JOIN.md).
+
+## D-13 — Group on the assay footprint; never on a modal identifier
+
+**22 December 2026.** The clean table keeps `assay_ids`, the complete set of assays each
+compound was seen in, and every grouped split and cluster bootstrap is defined on that
+column's connected components. `primary_assay_id` is retained for reporting and is never a
+grouping key.
+
+**Why.** Collapsing a footprint to its mode is not a weaker grouping, it is a wrong one:
+compounds sharing an assay that is modal for none of them look unrelated and are placed in
+different folds, so that assay straddles the boundary and the leak the grouped split exists
+to prevent happens anyway. It invalidated the phase-3 `assay_group` and `scaffold_assay_group`
+figures and narrowed every interval clustered on it.
+
+**Why it was invisible.** `group_overlap` compares component labels, and whole components
+are placed atomically by construction, so it returns zero regardless of what the labels
+mean. The smoke gate's fixture gave every compound one assay, so it passed either way.
+Both now check the assays themselves. The lesson generalises: *an invariant verified in the
+units the code produced, rather than the units the claim is about, verifies nothing.*
+
+**Cost, accepted.** Real footprints connect more of the graph than modal identifiers do, so
+`InfeasibleGroupingError` is now reachable where it was previously masked. That error is the
+correct answer when the data cannot support an assay-disjoint split, and is to be reported
+rather than worked around. No fallback to the modal column exists; the splitter raises when
+`assay_ids` is absent.
+
+## D-14 — A configuration flag that changes nothing is a defect, not a no-op
+
+**22 December 2026.** `accept_approximate` sat in the stage hash while selecting between
+two identical datasets, because every `~` record was dropped by an earlier rule before the
+flag was read. Flipping it recomputed the whole pipeline to reproduce the same answer.
+
+The harm is not the wasted compute. A sensitivity analysis over such a flag reports *"this
+choice does not matter"* when the truth is *"this choice was never applied"*, and that
+reads as evidence. Every flag that enters a stage hash must therefore be able to change the
+stage's output, and a test that asserts the two settings differ is part of adding one.

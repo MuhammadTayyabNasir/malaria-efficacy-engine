@@ -46,6 +46,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from dse.contracts.assays import decode_assay_set
 from dse.splits.scaffold import (
     DEFAULT_FRACTIONS,
     SplitResult,
@@ -147,11 +148,26 @@ def shared_key_components(keys_per_item: Sequence[Iterable[str]]) -> IntArray:
 
 
 def assay_components(
-    assay_ids: pd.Series | Sequence[str | None],
+    assay_ids: pd.Series | Sequence[object],
     *,
     extra_keys: pd.Series | Sequence[str | None] | None = None,
 ) -> IntArray:
-    """Component labels from a single assay identifier per compound.
+    """Component labels from the **full assay footprint** of each compound.
+
+    Each item is every assay that compound was seen in: the clean table's
+    ``assay_ids`` column (sorted and ``|``-joined; see :mod:`dse.contracts.assays`),
+    or any collection of identifiers.  A bare identifier is accepted and treated as a
+    footprint of one, so callers holding a single-assay column still work -- but see
+    below for why that is not the same split.
+
+    Passing one assay per compound is not a weaker version of this; it is a different
+    and wrong grouping.  If compounds *A*, *B* and *C* were each seen in assay *X*
+    plus one assay of their own, their footprints make them one component, while their
+    modal identifiers make them three -- so *X* straddles the fold boundary and the
+    leak this module exists to prevent happens anyway.  Worse, it happens invisibly:
+    :func:`group_overlap` compares component labels and whole components are placed
+    atomically, so it returns zero either way and cannot detect it.  The reproduction
+    is in ``docs/AUDIT_FINDINGS.md``.
 
     ``extra_keys`` adds a second relation to the same graph -- pass scaffolds to get a
     split that controls for chemistry *and* provenance simultaneously.  The keys are
@@ -166,10 +182,8 @@ def assay_components(
         )
 
     keys_per_item: list[list[str]] = []
-    for assay, extra in zip(assays, extras, strict=True):
-        keys: list[str] = []
-        if assay is not None and not pd.isna(assay) and str(assay) != "":
-            keys.append(f"assay:{assay}")
+    for footprint, extra in zip(assays, extras, strict=True):
+        keys: list[str] = [f"assay:{assay}" for assay in decode_assay_set(footprint)]
         if extra is not None and not pd.isna(extra) and str(extra) != "":
             keys.append(f"group:{extra}")
         keys_per_item.append(keys)
@@ -337,7 +351,7 @@ def _log_grouped(result: SplitResult, labels: pd.Series | Sequence[float] | None
 
 def scaffold_assay_split(
     scaffolds: pd.Series | Sequence[str],
-    assay_ids: pd.Series | Sequence[str | None],
+    assay_ids: pd.Series | Sequence[object],
     *,
     fractions: tuple[float, float, float] = DEFAULT_FRACTIONS,
     seed: int | None = 42,

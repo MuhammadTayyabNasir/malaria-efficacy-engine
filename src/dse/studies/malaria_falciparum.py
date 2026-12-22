@@ -60,7 +60,7 @@ STUDY = StudyConfig.model_validate(
                 {"name": "matthews_corrcoef_at"},
                 {"name": "balanced_accuracy_at"},
             ],
-            "bootstrap": {"n": 1000, "seed": 42, "group_column": "primary_assay_id"},
+            "bootstrap": {"n": 1000, "seed": 42, "group_column": "assay_ids"},
         },
     }
 )

@@ -277,6 +277,11 @@ temporal split anywhere in its methods. The 0.900 AUROC is therefore a *random-s
 
 ### What this does to the comparison
 
+> **The assay-grouped row is withdrawn, 22 December 2026** — it was not assay-disjoint;
+> see `AUDIT_FINDINGS.md`. The scaffold and random rows stand, and the argument below
+> rests on those.
+
+
 | | Protocol | AUROC |
 |---|---|---|
 | MalariaFlow, best model (FP-GNN) | random 10-fold | 0.900 |

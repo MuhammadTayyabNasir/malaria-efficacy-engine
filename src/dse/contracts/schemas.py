@@ -203,7 +203,28 @@ class CleanBioactivitySchema(pa.DataFrameModel):
         isin=[str(source) for source in LabelSource], nullable=False
     )
     is_censored: Series[bool] = pa.Field(nullable=False)
+    assay_ids: Series[str] = pa.Field(nullable=True)
+    """Every assay the compound was seen in, sorted and ``|``-joined.
+
+    This is the column the grouped split and the cluster bootstrap are defined on.
+    It holds a *set*, not a label, so a consumer must take the connected components
+    of the compound-assay graph rather than treat each distinct string as one group;
+    :mod:`dse.contracts.assays` holds the encoding and
+    :func:`dse.splits.grouped.assay_components` the graph.
+
+    Null is allowed and means "no assay recorded", which is a singleton group rather
+    than membership of an unnamed shared one.
+    """
+
     primary_assay_id: Series[str] = pa.Field(nullable=True)
+    """Modal assay identifier, for reporting only.
+
+    **Not** a grouping key.  Collapsing a footprint to its mode makes compounds that
+    share a non-modal assay look unrelated, so a split built on this column does not
+    hold that assay out; ``docs/AUDIT_FINDINGS.md`` records the reproduction and the
+    scores it invalidated.  Group on ``assay_ids``.
+    """
+
     n_assays: Series[int] = pa.Field(ge=1, nullable=False)
     potency_derived: Series[bool] = pa.Field(nullable=False)
     """True when the point potency was computed from ``standard_value`` rather than

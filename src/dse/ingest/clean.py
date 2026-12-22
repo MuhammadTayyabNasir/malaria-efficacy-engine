@@ -46,6 +46,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from dse.contracts.assays import encode_assay_set
 from dse.contracts.schemas import (
     DEFAULT_ACTIVITY_THRESHOLD,
     MW_MAX,
@@ -141,6 +142,13 @@ class CleaningConfig:
     Off by default.  ChEMBL uses it for values the depositor was unwilling to state
     exactly, and promoting them to point estimates adds precision the source declined
     to claim.
+
+    An approximate record bounds nothing, so it is only usable at all when it also
+    carries a point ``pchembl_value``; those are the rows this flag admits.  Turning it
+    on therefore changes the dataset, which it did not always do: until the audit it was
+    read only after every approximate row had already been dropped, so it changed the
+    stage hash and nothing else.  ``tests/boundary/test_approximate_relations.py`` holds
+    the regression.
     """
 
     strip_salts: bool = True
@@ -419,10 +427,16 @@ def _resolve_censored(
 def _assay_provenance(frame: pd.DataFrame) -> pd.DataFrame:
     """Per-molecule assay footprint, for the grouped-by-assay split.
 
-    Phase 1 measured an assay ICC of 0.57: most of the variance in potency is
+    Phase 1 measured an assay ICC of 0.466: most of the variance in potency is
     explained by which assay a record came from, not by chemistry.  Any split that
     ignores assay membership therefore leaks laboratory provenance, so the modelling
     table has to remember which assays each compound was seen in.
+
+    ``assay_ids`` is that memory and is the column the grouped split and the cluster
+    bootstrap are defined on.  ``primary_assay_id`` and ``n_assays`` are kept beside
+    it for reporting only: a modal identifier makes three compounds that share one
+    non-modal assay look unrelated, so a split built on it does not hold that assay
+    out.  See ``docs/AUDIT_FINDINGS.md`` for the reproduction.
     """
     keys = ["inchikey", "disease_key"]
     groups = frame.groupby(keys, sort=False)
@@ -431,9 +445,11 @@ def _assay_provenance(frame: pd.DataFrame) -> pd.DataFrame:
         assays = groups["assay_id"]
         primary = assays.agg(lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else None)
         n_assays = assays.nunique().clip(lower=1).astype(int)
+        assay_ids = assays.agg(encode_assay_set)
     else:
         primary = pd.Series(None, index=groups.size().index, dtype="object")
         n_assays = pd.Series(1, index=groups.size().index, dtype="int64")
+        assay_ids = pd.Series(None, index=groups.size().index, dtype="object")
 
     # True when ANY contributing measurement had its potency derived rather than
     # supplied by ChEMBL.  "Any" rather than "all" because the useful question
@@ -454,6 +470,7 @@ def _assay_provenance(frame: pd.DataFrame) -> pd.DataFrame:
 
     return pd.DataFrame(
         {
+            "assay_ids": assay_ids,
             "primary_assay_id": primary,
             "n_assays": n_assays,
             "potency_derived": derived.astype(bool),
@@ -493,6 +510,41 @@ def _recover_exact_potency(
     return frame
 
 
+def _apply_censored_policy(
+    frame: pd.DataFrame, *, config: CleaningConfig, report: CleaningReport
+) -> tuple[pd.DataFrame, pd.Series]:
+    """Rule C3's policy step: drop what the bounds cannot label, and say how many.
+
+    Returns the surviving frame and the per-row "has a usable bound" mask, which the
+    caller needs and which has to be recomputed against the surviving index.
+    """
+    is_censored_row = frame["censored_outcome"] != str(CensoredOutcome.NOT_CENSORED)
+    usable_bound = frame["censored_label"].notna()
+
+    if config.censored_handling is CensoredHandling.DROP:
+        report.dropped_censored_relation = int(is_censored_row.sum())
+        return frame[~is_censored_row], pd.Series(False, index=frame.index[~is_censored_row])
+
+    # Censored rows that yielded no usable bound are dropped here and counted by
+    # outcome in _classify_bounds, so the reader can see exactly why each one failed.
+    drop_unusable = is_censored_row & ~usable_bound
+
+    # ``~`` is censored but bounds nothing, so without this exemption every approximate
+    # row is dropped here -- before config.accept_approximate is ever consulted, which
+    # made that flag a no-op that still invalidated the stage cache. The flag now
+    # decides, and decides in one place: rows kept here are admitted or refused by the
+    # has_potency test in the caller. See docs/AUDIT_FINDINGS.md.
+    if config.accept_approximate:
+        approximate_point = (frame["censored_outcome"] == str(CensoredOutcome.APPROXIMATE)) & frame[
+            "pchembl_value"
+        ].notna()
+        drop_unusable &= ~approximate_point
+
+    report.dropped_censored_relation = int(drop_unusable.sum())
+    kept = frame[~drop_unusable]
+    return kept, kept["censored_label"].notna()
+
+
 def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can empty the frame
     raw: pd.DataFrame,
     *,
@@ -520,20 +572,7 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
     verdicts = _classify_bounds(frame, config=config, report=report, lookup=lookup)
     frame[verdicts.columns] = verdicts
 
-    is_censored_row = frame["censored_outcome"] != str(CensoredOutcome.NOT_CENSORED)
-    usable_bound = frame["censored_label"].notna()
-
-    if config.censored_handling is CensoredHandling.DROP:
-        report.dropped_censored_relation = int(is_censored_row.sum())
-        frame = frame[~is_censored_row]
-        usable_bound = pd.Series(False, index=frame.index)
-    else:
-        # Censored rows that yielded no usable bound are dropped here and counted
-        # above by outcome, so the reader can see exactly why each one failed.
-        drop_unusable = is_censored_row & ~usable_bound
-        report.dropped_censored_relation = int(drop_unusable.sum())
-        frame = frame[~drop_unusable]
-        usable_bound = frame["censored_label"].notna()
+    frame, usable_bound = _apply_censored_policy(frame, config=config, report=report)
 
     if frame.empty:
         return _empty_clean_frame(), report
@@ -603,6 +642,7 @@ def clean_bioactivity(  # noqa: PLR0911 - one guarded return per rule that can e
             "activity_label": resolved["activity_label"].to_numpy(),
             "label_source": resolved["label_source"].to_numpy(),
             "is_censored": resolved["is_censored"].to_numpy(),
+            "assay_ids": provenance["assay_ids"].to_numpy(),
             "primary_assay_id": provenance["primary_assay_id"].to_numpy(),
             "n_assays": provenance["n_assays"].to_numpy(),
             "potency_derived": provenance["potency_derived"].to_numpy(),
@@ -673,6 +713,7 @@ def _empty_clean_frame() -> pd.DataFrame:
             "activity_label": pd.Series(dtype="int64"),
             "label_source": pd.Series(dtype="object"),
             "is_censored": pd.Series(dtype="bool"),
+            "assay_ids": pd.Series(dtype="object"),
             "primary_assay_id": pd.Series(dtype="object"),
             "n_assays": pd.Series(dtype="int64"),
             "potency_derived": pd.Series(dtype="bool"),

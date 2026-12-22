@@ -254,11 +254,16 @@ def stage_censored() -> None:
 
 @check("assay-grouped split: no provenance leak")
 def stage_grouped_split() -> None:
-    """Phase 1 measured an assay ICC of 0.57, so assay membership has to be controlled.
+    """Phase 1 measured an assay ICC of 0.466, so assay membership has to be controlled.
 
     A scaffold split does not do it.  This checks the grouped split holds its invariant
     and that the combined scaffold+assay grouping is at least as strict.
+
+    The fixture deliberately gives some compounds **two** assays.  With one assay each,
+    the check passes even on a split grouped by a modal identifier, which is how the
+    defect in ``docs/AUDIT_FINDINGS.md`` survived every gate in this repository.
     """
+    from dse.contracts.assays import decode_assay_set
     from dse.splits.grouped import (
         assay_components,
         group_overlap,
@@ -266,8 +271,14 @@ def stage_grouped_split() -> None:
         scaffold_assay_split,
     )
 
-    # 40 compounds, 10 assays, every compound in exactly one assay.
+    # 40 compounds over 10 assays, with two compounds each sitting in a second assay:
+    # the assays they bridge must move together.  Two bridges rather than a chain of
+    # them on purpose -- bridging every assay collapses the graph into one component and
+    # makes the split legitimately infeasible, which is a real property of public data
+    # and is covered by its own test, not by this gate.
     assays = [f"A{i // 4}" for i in range(40)]
+    assays[0] = "A0|A1"
+    assays[20] = "A5|A6"
     scaffolds = [f"S{i // 2}" for i in range(40)]
 
     components = assay_components(assays)
@@ -276,8 +287,10 @@ def stage_grouped_split() -> None:
     assert group_overlap(components.tolist(), folds) == 0, "assay leaked across folds"
     assert sum(result.sizes) == len(assays)
 
-    # No assay may appear on two sides of the boundary.
-    assay_sets = [{assays[i] for i in fold} for fold in folds]
+    # No assay may appear on two sides of the boundary.  Asked of the assays themselves,
+    # not of the component labels: group_overlap is zero by construction and so cannot
+    # answer this question.
+    assay_sets = [{a for i in fold for a in decode_assay_set(assays[i])} for fold in folds]
     for i, left in enumerate(assay_sets):
         for right in assay_sets[i + 1 :]:
             assert not (left & right), f"assays {left & right} span folds"

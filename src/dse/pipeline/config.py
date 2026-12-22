@@ -146,6 +146,14 @@ class BootstrapConfig(_Settings):
     seed: _Seed = 42
     alpha: _Fraction = 0.05
     group_column: _Name | None = None
+    """Column holding the cluster each test row belongs to, or None for row resampling.
+
+    Set it to ``assay_ids`` for assay-clustered data: that column is the full
+    per-compound assay footprint, and the runner takes its connected components, which
+    is the unit replicate measurements are correlated within.  A modal identifier such
+    as ``primary_assay_id`` produces narrower intervals than the data supports and must
+    not be used here; see ``docs/AUDIT_FINDINGS.md``.
+    """
 
 
 class EvaluationConfig(_Settings):
