@@ -102,18 +102,56 @@ is thinner but not empty. Step one is a literature check, and if the claim is al
 occupied the design survives — the contribution becomes the framework that makes it
 reproducible across diseases, which is what the framework pivot was for.
 
-## What must be checked before any of this is built
+## Data availability: checked 22 December 2026, and the answer is yes
 
-1. **Is the outcome data actually obtainable?** The validation target is recorded
-   treatment failure, from WHO Therapeutic Efficacy Studies and WWARN. Whether those are
-   openly downloadable at region-and-year granularity is **unverified**, and the whole
-   design rests on it. This is the first thing to establish, before writing a plugin.
-2. **Are resistance-marker frequencies available by region and year?** Layer 2 needs
-   `pfcrt` and `pfkelch13` prevalence, not just a single imputed `resistance_fraction`.
-3. **What time granularity?** The contracts assume years. Resistance moves over years,
+The design rested on an unverified assumption: that recorded treatment failure is
+obtainable by region and year. It was checked against three sources. Two answers were
+negative and the third settles it.
+
+**WHO Global Health Observatory: no.** Of 3,099 indicators, 38 relate to malaria, and
+not one reports treatment failure. The closest are `MALARIA_TREATMENT_COVERAGE` and
+`MALARIA_ACT_TREATED`, which count *how many people were treated*, never *whether the
+treatment worked*. This is worth stating plainly because `who_gho.py` already pulls from
+GHO, and it would have been easy to assume the outcome data was sitting beside the
+incidence data. It is not.
+
+**WWARN, now hosted by IDDO: yes, but not openly.** 285,082 individual patient records
+across 70 countries. Access needs a written application naming the variables and the
+research plan, review by the IDDO Data Access Committee or the original contributors,
+and a signed Data Use Agreement before anything is released. Free, but gated, and on a
+timeline nobody states. Not something to build a pipeline against without starting the
+application first.
+
+**WHO Malaria Threats Map: yes, and openly.** This is the source the design should use.
+It publishes four databases; the relevant theme is *Antimalarial drug efficacy and
+resistance*, which contains four datasets:
+
+| Dataset | What it gives us |
+|---|---|
+| **Therapeutic efficacy studies** | **recorded treatment failure — the validation target** |
+| **Molecular marker studies** | resistance markers — the Layer 2 input |
+| Ongoing therapeutic efficacy studies | studies not yet reported |
+| Ongoing molecular marker studies | as above |
+
+**Data periods: 1993–2026**, filterable by location, last updated 10 December 2026.
+
+Thirty-three years is far more than the temporal design needs, and it means the
+lookback-window question — one month, one year, five, ten — can actually be answered
+from data rather than argued about.
+
+**The one barrier is procedural, not technical.** The download is a three-step dialogue:
+select data, enter personal details, accept terms and conditions. Steps two and three
+need the project owner personally; they are not Claude's to complete. Once the files are
+downloaded they can be committed or cached like any other source.
+
+## What remains to be checked before building
+1. **At what granularity does the efficacy dataset report?** Site-level or country-level,
+   and with what denominator. The filter offers location, but the column layout is unseen
+   until a file is downloaded.
+2. **What time granularity?** The contracts assume years. Resistance moves over years,
    so that may hold — but it is an assumption currently baked into a schema rather than
    a decision anyone made deliberately.
-4. **Does the literature already cover this?** Per above.
+3. **Does the literature already cover this?** Per above.
 
 ## Relationship to the other validation work
 
