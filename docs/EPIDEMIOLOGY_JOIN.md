@@ -41,10 +41,21 @@ across fifty regions produces fifty rows with fifty different epidemiology value
 **fifty identical labels**.
 
 A model trained on that table cannot learn anything from the epidemiological columns,
-because they carry no information about the thing being predicted. What it *can* learn
-is worse: if regions differ in how many compounds they contribute, region frequency
-becomes a usable artefact, and the model starts keying on which regions appear often.
-That is the failure already recorded as D-08, arriving by a different door.
+because they carry no information about the thing being predicted.
+
+*(An earlier version of this document also claimed region frequency would become an
+exploitable artefact. An independent audit refuted it: in a complete cross product every
+compound appears in the same number of region-years, so there is no per-compound
+frequency to exploit. The correction is kept visible rather than quietly deleted.)*
+
+The audit did, however, identify two consequences this document had missed, and both are
+worse than the one it got wrong. Joining roughly 10³ compounds against roughly 110
+region-years inflates the row count about a hundredfold without adding any independent
+information, which would make **every bootstrap interval roughly ten times too narrow**.
+And because every splitter in `src/dse/splits/` works on **row positions**, a single
+compound would occupy about 110 rows and land in **both train and test** — with
+`JoinedDatasetSchema` setting `strict = False` and declaring no uniqueness constraint,
+nothing would catch it. See [`AUDIT_FINDINGS.md`](AUDIT_FINDINGS.md).
 
 **The general rule this exposes, which should govern the whole design:**
 
