@@ -166,7 +166,7 @@ def _assay_footprints(frame: Any) -> Any:
     reports zero group overlap, and is not assay-disjoint.  A loud failure is the only
     safe behaviour for a table that cannot support the split it was asked for.
     """
-    from dse.contracts.assays import ASSAY_SET_COLUMN
+    from dse.contracts.assays import ASSAY_SEPARATOR, ASSAY_SET_COLUMN
 
     if ASSAY_SET_COLUMN not in frame.columns:
         raise KeyError(
@@ -175,17 +175,41 @@ def _assay_footprints(frame: Any) -> Any:
             "(dse.ingest.clean) to produce it. primary_assay_id is not a substitute -- "
             "see docs/AUDIT_FINDINGS.md."
         )
-    return frame[ASSAY_SET_COLUMN]
+    footprints = frame[ASSAY_SET_COLUMN]
+
+    # A column of bare identifiers is indistinguishable from a footprint column on data
+    # where every compound really was seen in one assay, so shape alone cannot tell them
+    # apart. n_assays can: if it says some compound was seen in several assays and no
+    # footprint holds more than one, the set was collapsed somewhere upstream. That is
+    # provable, not heuristic, so it is an error rather than a warning.
+    if "n_assays" in frame.columns and len(frame):
+        multiple = bool((frame["n_assays"] > 1).any())
+        # regex=False matters: the separator "|" is regex alternation, and a regex search
+        # for it matches the empty string, so every row would look joined and the guard
+        # would never fire. Its own test caught exactly that.
+        joined = bool(
+            footprints.astype("object").fillna("").str.contains(ASSAY_SEPARATOR, regex=False).any()
+        )
+        if multiple and not joined:
+            raise ValueError(
+                f"{ASSAY_SET_COLUMN!r} holds one identifier per compound, but n_assays "
+                "reports compounds seen in several assays. The assay footprint was "
+                "collapsed upstream; grouping on it would not hold those assays out. "
+                "See docs/AUDIT_FINDINGS.md."
+            )
+    return footprints
 
 
 @register_splitter("assay_group")
 def _assay_group(
     frame: Any, fractions: tuple[float, float, float], seed: int, params: dict[str, Any]
 ) -> Any:
-    from dse.splits.grouped import assay_components, grouped_split
+    from dse.splits.grouped import assay_split
 
-    return grouped_split(
-        assay_components(_assay_footprints(frame)),
+    # assay_split, not assay_components + grouped_split: the same partition, but it
+    # re-verifies against the raw identifiers rather than the labels it just produced.
+    return assay_split(
+        _assay_footprints(frame),
         fractions=fractions,
         seed=seed,
         labels=frame["activity_label"],

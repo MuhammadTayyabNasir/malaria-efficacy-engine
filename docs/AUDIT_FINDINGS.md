@@ -58,10 +58,21 @@ table assigns one primary assay ID per molecule. Grouping, held-out assay counts
 bootstrap clustering use these IDs."* True, and published — but then described elsewhere
 as an assay-disjoint protocol, which it is not.
 
-**Scale is unknown.** It depends on how many compounds have `n_assays > 1`, which cannot
-be computed here because the cleaned table lives on Kaggle. **No corrected number should
-be quoted until that is measured.** If most compounds sit in one assay, the effect is
-small; if many span several, it is not.
+**Scale — corrected 22 December 2026.** This section originally said the scale "cannot be
+computed here because the cleaned table lives on Kaggle". That was wrong, and it was
+repeated twice more in this document. The count was already committed, in
+`artifacts/phase3/baselines.json`, published by this project's own Kaggle run:
+
+| task | compounds with `n_assays > 1` | of | share |
+|---|---|---|---|
+| curated | 18,429 | 48,932 | **37.7%** |
+| screen | 73,237 | 203,090 | **36.1%** |
+
+So the defect touches **more than a third of every dataset**, not a corner of it. The
+figure is valid despite coming from the pre-fix pipeline, because `n_assays` is precisely
+the field that survived the collapse. The lesson is the smaller one and the more
+embarrassing: the answer was in a file in this repository, and the claim that it could not
+be known was never checked.
 
 ## 2. `accept_approximate` is a no-op that still invalidates the cache
 
@@ -127,7 +138,17 @@ identifier containing the separator rather than escaping it, because a mangled i
 reintroduces precisely the leak the column exists to prevent.
 
 `primary_assay_id` survives, demoted in its own schema docstring to *reporting only*, and
-`n_assays` with it. Nothing groups on them.
+`n_assays` with it.
+
+> **Correction, 22 December 2026.** This paragraph originally ended "Nothing groups on
+> them." That was false when written. `registry.py` guards only the two library
+> splitters, and neither script that produces this project's published numbers goes
+> through the registry: `kaggle/baselines/malaria-baselines.py` and
+> `scripts/analysis/remeasure.py` both still read `primary_assay_id` and fed it to
+> `assay_components`. The Kaggle script additionally pinned `REVISION` to a commit
+> predating the fix, so re-running it would have reinstalled the pre-fix library and
+> reproduced the leak exactly. Both are fixed in the follow-up commit; the original claim
+> was a `src/`-only sweep presented as a repository-wide one.
 
 - `splits/grouped.py::assay_components` now takes the footprint, documents why a single
   identifier is a *different and wrong* grouping rather than a weaker one, and accepts a
@@ -150,18 +171,67 @@ presented as. Their confidence intervals used `primary_assay_id` as the cluster 
 narrower than the data supports. `artifacts/phase3/baselines.json` states as much in its
 own provenance field.
 
-**No corrected figure is recorded here.** The size of the error depends on how many
-compounds have `n_assays > 1`, which cannot be measured locally because the cleaned table
-is on Kaggle. Scaffold-only and random splits are unaffected.
+**No corrected figure is recorded here**, because the corrected grouping has not been
+run. The *scale* is known and is large: 37.7% of curated and 36.1% of screen compounds
+have `n_assays > 1` (table above).
+
+**Correction: "scaffold-only and random splits are unaffected" is true only of the point
+estimates.** `BootstrapConfig.group_column` is one study-level setting and
+`runner._evaluate` applies it to every protocol, so every published interval was clustered
+on the modal identifier:
+
+| task | protocol | `n_clusters` over ~4,894 test rows |
+|---|---|---|
+| curated | scaffold | **926** |
+| curated | random | **1,227** |
+| curated | assay_group | 714 |
+| curated | scaffold_assay_group | 487 |
+
+926 and 1,227 clusters is assay clustering, not row resampling. The scaffold split's own
+partition never touches `primary_assay_id`, so 0.827 and 0.872 stand as point estimates —
+but the scaffold AP intervals quoted in `FINDINGS_PHASE2.md` carry the withdrawn defect.
+The conclusion they support (no model ranking is justified) survives, because wider
+intervals overlap more; the evidence cited for it does not.
+
+No statistical test is contaminated: `delong_test` exists but appears nowhere in
+`artifacts/phase3/baselines.json`, so no published comparison used it.
 
 ### The risk that was already named and is now live
 
 `grouped.py`'s module docstring warns that transitive closure over a large public dataset
 tends to produce one giant component, and `InfeasibleGroupingError` names the size rather
-than falling back to a leaking split. Grouping on the real footprint makes that outcome
-possible where the modal grouping hid it. If the re-run raises it, that is the honest
-answer — the data is too connected to support an assay-disjoint split at these fractions —
-and it must be reported as such, not worked around.
+than falling back to a leaking split.
+
+**Footprint components are provably coarser than modal ones**, so this can only become
+more likely, never less. `clean.py` computes the modal identifier as `mode()` of the
+footprint, so it is a member of it; every edge of the modal graph is therefore an edge of
+the footprint graph, and transitive closure is monotone in the edge set. The two groupings
+cannot be incomparable: modal components refine footprint components.
+
+Saying this "makes that outcome possible" understated it. For the **screen** regime it is
+forced: `regime_summary.screen.assays = 4` — the whole regime is four assays — with 73,237
+multi-assay compounds, so those four nodes are one component and the largest group is
+~100%. Both screen assay protocols become infeasible (`scaffold_assay_group` already is).
+For **curated `scaffold_assay_group`** the modal grouping already sits at 75.1% against an
+80% bound, so the corrected figure is at least 75.1% and very likely over it. Only curated
+`assay_group` (26.1% under modal grouping) is genuinely open, and a random-graph estimate
+over ≥18,429 bridging edges on ≤6,359 assay nodes points to collapse there too — that last
+step is a heuristic, not a measurement, and is labelled as one.
+
+Two things about how that failure actually surfaces, which the first draft of this section
+got wrong:
+
+- **The run does not stop.** `runner.py` catches `InfeasibleGroupingError`, records the
+  message in `SplitData.skipped`, logs a warning and continues. `Pipeline.run()` returns
+  normally. Only `Evaluation.rank` raises.
+- **Nothing in `src/` or `scripts/` reads `Evaluation.skipped`.** The honest "infeasible"
+  status in the phase-3 artifact came from the Kaggle script recording it itself. A caller
+  that reads `evaluation.scores` alone sees a protocol silently absent.
+
+A further consequence worth deciding in advance: screen's intervals already rest on 2
+clusters, and with one component they degenerate to **zero width** — every bootstrap draw
+becomes the identical row set. The corrected clustering does not repair screen's
+intervals; it removes them.
 
 ## 2. `accept_approximate` now decides something
 
@@ -188,7 +258,13 @@ data-flow gate pass. Smoke passes.
 
 ## Still outstanding
 
-1. **Measure the scale.** Count compounds with `n_assays > 1` on the cleaned table.
+1. ~~Measure the scale.~~ **Done** — it was already in the repository: 37.7% curated,
+   36.1% screen.
 2. **Re-run phase 3** with the corrected grouping, and publish the comparison rather than
-   quietly replacing the old figures.
-3. The epidemiology layer, the serving layer, and the rest of the review list.
+   quietly replacing the old figures. Expect `screen` to come back infeasible and decide
+   beforehand what is reported in its place.
+3. **Decide what a zero-width interval prints as.** Screen's clustering degenerates to one
+   component; an interval of zero width must not be shown as a narrow one.
+4. **Make `Evaluation.skipped` readable.** A skipped protocol is currently invisible to any
+   caller that reads only `evaluation.scores`.
+5. The epidemiology layer, the serving layer, and the rest of the review list.

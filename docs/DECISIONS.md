@@ -264,8 +264,23 @@ figures and narrowed every interval clustered on it.
 **Why it was invisible.** `group_overlap` compares component labels, and whole components
 are placed atomically by construction, so it returns zero regardless of what the labels
 mean. The smoke gate's fixture gave every compound one assay, so it passed either way.
-Both now check the assays themselves. The lesson generalises: *an invariant verified in the
+Both now check the assays themselves, and `assay_split` re-verifies every partition it
+returns against the raw identifiers — the check `scaffold_assay_split` always did for
+scaffolds and nothing did for assays. The lesson generalises: *an invariant verified in the
 units the code produced, rather than the units the claim is about, verifies nothing.*
+
+**Correction, same day.** This entry first ended "Nothing groups on them", which was false:
+`registry.py` guards the library splitters, but `kaggle/baselines/malaria-baselines.py` and
+`scripts/analysis/remeasure.py` bypass the registry and both still read the modal column.
+The first is the script that produced every published figure, and it pinned the library to
+a pre-fix commit. Both are fixed. The rule the episode leaves behind: **a guard placed on
+the library is not a guard on the project** — the sweep must cover every caller, including
+the notebooks, or the claim must name the scope it actually checked.
+
+Where shape cannot prove a column was collapsed, the count can: `registry.py` now refuses a
+footprint column whose values hold one identifier each while `n_assays` reports compounds
+seen in several. That is provable rather than heuristic, so it is an error, and it stays
+silent on data where every compound genuinely has one assay.
 
 **Cost, accepted.** Real footprints connect more of the graph than modal identifiers do, so
 `InfeasibleGroupingError` is now reachable where it was previously masked. That error is the
@@ -283,3 +298,12 @@ The harm is not the wasted compute. A sensitivity analysis over such a flag repo
 choice does not matter"* when the truth is *"this choice was never applied"*, and that
 reads as evidence. Every flag that enters a stage hash must therefore be able to change the
 stage's output, and a test that asserts the two settings differ is part of adding one.
+
+**Carve-out, added the same day after review.** The rule as first written was too absolute
+and would have deleted a deliberate mechanism. `SourceConfig.snapshot` also enters the
+ingest hash and is read nowhere else — on purpose: it is a **cache key** for a mutable
+upstream, letting a caller force a fresh pull of data that is not reproducible by
+configuration alone. `cleaner_version` is the same pattern. So the rule is: a field in a
+stage hash either changes that stage's output, *or* is declared a cache key and documented
+as one. What is forbidden is the third case — a field that reads as a behavioural choice,
+is offered to users as one, and silently is not.

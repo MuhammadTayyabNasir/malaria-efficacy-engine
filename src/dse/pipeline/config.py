@@ -54,7 +54,20 @@ class SourceConfig(_PluginConfig):
     """Source plugin, query parameters and an optional snapshot identifier."""
 
     _namespace = "source"
+
     snapshot: _Name | None = None
+    """Cache key, **not** a behavioural setting.
+
+    It enters the ingest stage hash and is read nowhere else: it is never passed to the
+    source plugin, so it cannot change what the stage fetches. Its purpose is to force a
+    fresh pull of an upstream that is mutable and therefore not reproducible from
+    configuration alone — change the identifier, invalidate the checkpoint.
+
+    This is the declared exception to D-14 ("a configuration flag that changes nothing is
+    a defect"). The distinction that matters: a cache key is documented as one and
+    promises nothing about the output, whereas `accept_approximate` was offered as a
+    behavioural choice and silently was not one.
+    """
 
 
 class RegimeConfig(_Settings):

@@ -201,3 +201,83 @@ def test_rows_with_no_cluster_label_stay_distinct_singletons() -> None:
     for column in ("assay_ids", "other"):
         clusters = _bootstrap_clusters(frame, column)
         assert len(set(clusters.tolist())) == 3, column
+
+
+# --- hardening found by independent review ----------------------------------------
+
+
+@pytest.mark.parametrize("dtype", ["object", "string"])
+def test_a_nullable_dtype_does_not_fabricate_one_giant_component(dtype: str) -> None:
+    """``pd.NA`` must not stringify into a shared assay called "<NA>".
+
+    ``pd.isna`` is the only reliable test: pandas has several missing markers and two of
+    them are neither None, float nor str, so a bare ``str()`` fallback turns every
+    provenance-less compound into one component. One ``astype("string")`` upstream, or a
+    CSV round-trip, is enough to produce them.
+    """
+    footprints = pd.Series(["A", "B", None, None], dtype=dtype)
+    components = assay_components(footprints)
+    assert len(set(components.tolist())) == 4, "rows with no provenance were merged"
+
+
+def test_an_assay_genuinely_named_nan_survives() -> None:
+    """Recognising missing markers properly means the string "nan" is a real name."""
+    assert encode_assay_set(["nan"]) == "nan"
+    assert decode_assay_set("nan") == ["nan"]
+    assert assay_components(["nan", "nan", "other"]).tolist() == [0, 0, 1]
+
+
+def test_assay_overlap_reports_the_leak_group_overlap_cannot_see() -> None:
+    """The check that reads raw identifiers instead of the labels it just produced."""
+    from dse.splits.grouped import assay_overlap
+
+    footprints = ["P|X", "Q|X", "R"]
+    assert assay_overlap(footprints, [[0], [1], [2]]) == {"X"}
+    assert assay_overlap(footprints, [[0, 1], [2], []]) == set()
+
+
+def test_assay_split_verifies_its_own_result() -> None:
+    """The supported entry point partitions and then re-checks the raw assays."""
+    from dse.splits.grouped import assay_split
+
+    footprints = [f"A{i // 2}" for i in range(20)]
+    footprints[7] = "A0|A3"
+    result = assay_split(footprints, fractions=(0.5, 0.25, 0.25), seed=42)
+    folds = [result.train_idx.tolist(), result.valid_idx.tolist(), result.test_idx.tolist()]
+    from dse.splits.grouped import assay_overlap
+
+    assert assay_overlap(footprints, folds) == set()
+    assert result.strategy == "assay_group"
+
+
+def test_a_collapsed_footprint_column_is_refused_even_though_its_shape_is_legal() -> None:
+    """n_assays contradicting the footprint proves the set was collapsed upstream.
+
+    Shape alone cannot distinguish a genuine one-assay-per-compound dataset from a modal
+    column, but the count can, and it does so without false positives.
+    """
+    frame = pd.DataFrame(
+        {
+            "canonical_smiles": ["CCO"] * 4,
+            "activity_label": [0, 1, 0, 1],
+            "assay_ids": ["a", "a", "b", "b"],
+            "n_assays": [2, 1, 3, 1],
+        }
+    )
+    with pytest.raises(ValueError, match="collapsed upstream"):
+        default_registry.get("splitter", "assay_group")(frame, (0.5, 0.25, 0.25), 42, {})
+
+
+def test_genuinely_single_assay_data_is_not_refused() -> None:
+    """The same guard must stay silent when every compound really has one assay."""
+    footprints = [f"A{i // 2}" for i in range(20)]
+    frame = pd.DataFrame(
+        {
+            "canonical_smiles": ["CCO"] * 20,
+            "activity_label": [i % 2 for i in range(20)],
+            "assay_ids": footprints,
+            "n_assays": [1] * 20,
+        }
+    )
+    result = default_registry.get("splitter", "assay_group")(frame, (0.5, 0.25, 0.25), 42, {})
+    assert sum(result.sizes) == 20

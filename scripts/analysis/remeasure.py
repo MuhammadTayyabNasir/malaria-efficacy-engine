@@ -228,6 +228,7 @@ Splits = dict[str, tuple[np.ndarray, np.ndarray]]
 
 def build_splits(clean: pd.DataFrame, scaffolds: list[str]) -> Splits:
     """Four evaluation protocols, in increasing order of strictness."""
+    from dse.contracts.assays import ASSAY_SET_COLUMN
     from dse.splits.grouped import InfeasibleGroupingError, assay_components, grouped_split
     from dse.splits.scaffold import scaffold_split
 
@@ -249,9 +250,13 @@ def build_splits(clean: pd.DataFrame, scaffolds: list[str]) -> Splits:
         scaffold_result.scaffold_overlap,
     )
 
-    assays = clean["primary_assay_id"].tolist()
+    # The full assay footprint, not one modal identifier: grouping on the mode leaves
+    # assays shared by compounds with different modes straddling the fold boundary, and
+    # group_overlap reports zero either way. See docs/AUDIT_FINDINGS.md. The geometry
+    # this script previously reported was measured on the modal column and is withdrawn.
+    footprints = clean[ASSAY_SET_COLUMN].tolist()
     for name, extra in (("assay_group", None), ("scaffold_assay_group", scaffolds)):
-        components = assay_components(assays, extra_keys=extra)
+        components = assay_components(footprints, extra_keys=extra)
         try:
             result = grouped_split(components, fractions=(0.8, 0.1, 0.1), seed=SEED, strategy=name)
         except InfeasibleGroupingError as exc:
