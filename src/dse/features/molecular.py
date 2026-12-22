@@ -32,16 +32,25 @@ scored with another silently produces garbage.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 if TYPE_CHECKING:  # pragma: no cover
     from rdkit.Chem import Mol
 
 logger = logging.getLogger(__name__)
+
+# Precise array aliases: mypy strict rejects a bare np.ndarray as an unparameterised
+# generic, and the imprecision hides real shape/dtype mistakes.
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+
 
 FeatureKind = Literal["descriptors", "morgan", "maccs"]
 
@@ -111,7 +120,7 @@ def descriptor_names(excluded: frozenset[str] = EXCLUDED_DESCRIPTORS) -> list[st
     return sorted(name for name, _ in Descriptors._descList if name not in excluded)
 
 
-def compute_descriptors(mol: Mol, names: list[str]) -> np.ndarray:
+def compute_descriptors(mol: Mol, names: list[str]) -> FloatArray:
     """Compute named descriptors for one molecule.
 
     A descriptor that raises or returns a non-finite value yields NaN rather than
@@ -129,7 +138,7 @@ def compute_descriptors(mol: Mol, names: list[str]) -> np.ndarray:
             continue
         try:
             value = float(func(mol))
-        except Exception:  # noqa: BLE001 - RDKit descriptors raise broadly
+        except Exception:
             out[i] = np.nan
             continue
         out[i] = value if np.isfinite(value) else np.nan
@@ -153,7 +162,7 @@ def featurise_smiles(
     config: FeaturiserConfig | None = None,
     *,
     progress: bool = False,
-) -> tuple[pd.DataFrame, np.ndarray]:
+) -> tuple[pd.DataFrame, BoolArray]:
     """Featurise a list of SMILES.
 
     Returns
@@ -203,9 +212,7 @@ def featurise_smiles(
         for i, mol in enumerate(iterator):
             fp = generator.GetFingerprint(mol)
             DataStructs.ConvertToNumpyArray(fp, matrix[i])
-        blocks.append(
-            pd.DataFrame(matrix, columns=[f"fp_{i}" for i in range(config.morgan_bits)])
-        )
+        blocks.append(pd.DataFrame(matrix, columns=[f"fp_{i}" for i in range(config.morgan_bits)]))
         density = float(matrix.mean())
         logger.info("Morgan: %d bits, mean density %.4f", config.morgan_bits, density)
 
@@ -224,14 +231,19 @@ def featurise_smiles(
     return features, valid_mask
 
 
-def _maybe_progress(items: list, enabled: bool, label: str):  # type: ignore[no-untyped-def]
+def _maybe_progress(items: list[Mol], enabled: bool, label: str) -> Iterable[Mol]:
+    """Wrap an iterable in a tqdm bar when asked, and degrade silently when it is absent.
+
+    tqdm is untyped, so the wrapper is re-cast; it is a pass-through iterator and the
+    element type is unchanged by construction.
+    """
     if not enabled:
         return items
     try:
         from tqdm import tqdm
-    except ImportError:  # pragma: no cover
+    except ImportError:  # pragma: no cover - tqdm is a hard dependency, guarded anyway
         return items
-    return tqdm(items, desc=label, unit="mol")
+    return cast("Iterable[Mol]", tqdm(items, desc=label, unit="mol"))
 
 
 def murcko_scaffold(smiles: str, *, generic: bool = False) -> str | None:
@@ -248,22 +260,70 @@ def murcko_scaffold(smiles: str, *, generic: bool = False) -> str | None:
     """
     _require_rdkit()
     from rdkit import Chem, RDLogger
-    from rdkit.Chem.Scaffolds import MurckoScaffold
 
     RDLogger.DisableLog("rdApp.*")
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         return None
-    try:
-        scaffold = MurckoScaffold.GetScaffoldForMol(mol)
+    return murcko_scaffold_for_mol(mol, generic=generic)
+
+
+def murcko_scaffold_for_mol(mol: Mol, *, generic: bool = False) -> str | None:
+    """Scaffold of an already-parsed molecule, tolerating stale ring info.
+
+    Use this when the molecule came out of a standardisation step rather than straight
+    from a SMILES string.
+
+    .. warning::
+
+       ``rdMolStandardize.FragmentParent`` and ``Uncharger`` modify a molecule in place
+       and leave RDKit's ring information and implicit valences stale.
+       ``GetScaffoldForMol`` needs both, and raises a bare ``RuntimeError``
+       ("Pre-condition Violation") when they are missing.
+
+       This cost the phase-1 analysis **13,167 of 81,387 rows, 16% of the dataset**.
+       The reconnaissance kernel computed the scaffold inside the same ``try`` as the
+       standardisation, so every scaffold failure discarded a perfectly valid molecule
+       and was counted under ``dropped_unparseable_smiles``.  The molecules were fine;
+       the pipeline was wrong.  Worse, the loss was not random: the failures are
+       concentrated in charged species and salts, so the surviving dataset was
+       systematically depleted of them.
+
+       Re-parsing through canonical SMILES rebuilds what was invalidated, and repaired
+       100% of the observed failures.  Measured, not assumed -- see
+       ``docs/FINDINGS_PHASE1.md``.
+    """
+    _require_rdkit()
+    from rdkit import Chem, RDLogger
+    from rdkit.Chem.Scaffolds import MurckoScaffold
+
+    RDLogger.DisableLog("rdApp.*")
+
+    def finish(scaffold_mol: Mol) -> str:
         if generic:
-            scaffold = MurckoScaffold.MakeScaffoldGeneric(scaffold)
-        return Chem.MolToSmiles(scaffold, canonical=True)
-    except Exception:  # noqa: BLE001
+            scaffold_mol = MurckoScaffold.MakeScaffoldGeneric(scaffold_mol)
+        return str(Chem.MolToSmiles(scaffold_mol, canonical=True))
+
+    try:
+        return finish(MurckoScaffold.GetScaffoldForMol(mol))
+    except Exception:
+        logger.debug("scaffold failed on first attempt; retrying via canonical SMILES")
+
+    # Round-trip to rebuild ring info and implicit valences, then retry once.
+    try:
+        reparsed = Chem.MolFromSmiles(Chem.MolToSmiles(mol))
+    except Exception:
+        return None
+    if reparsed is None:
+        return None
+    try:
+        return finish(MurckoScaffold.GetScaffoldForMol(reparsed))
+    except Exception:
+        logger.debug("scaffold genuinely unavailable for this structure")
         return None
 
 
-def tanimoto_matrix(fingerprints: np.ndarray, reference: np.ndarray) -> np.ndarray:
+def tanimoto_matrix(fingerprints: FloatArray, reference: FloatArray) -> FloatArray:
     """Pairwise Tanimoto similarity between two binary fingerprint matrices.
 
     Computed as ``|A & B| / (|A| + |B| - |A & B|)`` with a dense dot product, which is
@@ -298,5 +358,6 @@ __all__ = [
     "descriptor_names",
     "featurise_smiles",
     "murcko_scaffold",
+    "murcko_scaffold_for_mol",
     "tanimoto_matrix",
 ]

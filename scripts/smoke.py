@@ -21,8 +21,8 @@ import logging
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -35,26 +35,26 @@ log = logging.getLogger("smoke")
 # chloroquine in a different SMILES writing (to exercise canonical deduplication) and
 # one unparseable string (to exercise the failure path).
 SAMPLE_SMILES: list[str] = [
-    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",            # chloroquine
-    "CC(C)(C)NCC(O)c1ccc(O)c(CO)c1",                 # salbutamol
-    "CN1CCC[C@H]1c1cccnc1",                          # nicotine
-    "CC(=O)Oc1ccccc1C(=O)O",                         # aspirin
-    "CC12CCC(CC1)C(C)(C)O2",                         # eucalyptol
-    "COc1cc2c(cc1OC)C(=O)C(CC2)Cc1ccc(OC)c(OC)c1",   # papaverine-like
-    "Clc1ccc2nccc(C(O)C3CC4CCN3CC4C=C)c2c1",         # chloroquine-family quinoline
-    "CC1=C(C(=O)Nc2ccccc2)c2ccccc2N1",               # indole amide
-    "O=C(O)c1ccccc1O",                               # salicylic acid
-    "CCOC(=O)c1ccccc1N",                             # benzocaine
-    "CC(C)NCC(O)COc1cccc2ccccc12",                   # propranolol
+    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",  # chloroquine
+    "CC(C)(C)NCC(O)c1ccc(O)c(CO)c1",  # salbutamol
+    "CN1CCC[C@H]1c1cccnc1",  # nicotine
+    "CC(=O)Oc1ccccc1C(=O)O",  # aspirin
+    "CC12CCC(CC1)C(C)(C)O2",  # eucalyptol
+    "COc1cc2c(cc1OC)C(=O)C(CC2)Cc1ccc(OC)c(OC)c1",  # papaverine-like
+    "Clc1ccc2nccc(C(O)C3CC4CCN3CC4C=C)c2c1",  # chloroquine-family quinoline
+    "CC1=C(C(=O)Nc2ccccc2)c2ccccc2N1",  # indole amide
+    "O=C(O)c1ccccc1O",  # salicylic acid
+    "CCOC(=O)c1ccccc1N",  # benzocaine
+    "CC(C)NCC(O)COc1cccc2ccccc12",  # propranolol
     "Nc1ncnc2c1ncn2[C@@H]1O[C@H](CO)[C@@H](O)[C@H]1O",  # adenosine
     "CC1CC2C3CCC4=CC(=O)C=CC4(C)C3C(O)CC2(C)C1C(=O)CO",  # steroid
-    "CN1C(=O)N(C)c2ncn(C)c2C1=O",                    # caffeine
+    "CN1C(=O)N(C)c2ncn(C)c2C1=O",  # caffeine
     "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12.OP(=O)(O)O",  # chloroquine phosphate (salt)
-    "CC(=O)Oc1ccccc1C(=O)[O-].[Na+]",                # aspirin sodium (salt)
-    "N[C@@H](Cc1ccc(O)cc1)C(=O)O",                   # tyrosine
-    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",             # chloroquine again (duplicate)
-    "O=C1CC2(C)C(CCC3C2CCC2(C)C3CCC2=O)C1",          # fused ring
-    "this-is-not-a-molecule",                        # must fail cleanly
+    "CC(=O)Oc1ccccc1C(=O)[O-].[Na+]",  # aspirin sodium (salt)
+    "N[C@@H](Cc1ccc(O)cc1)C(=O)O",  # tyrosine
+    "CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12",  # chloroquine again (duplicate)
+    "O=C1CC2(C)C(CCC3C2CCC2(C)C3CCC2=O)C1",  # fused ring
+    "this-is-not-a-molecule",  # must fail cleanly
 ]
 
 PASSED: list[str] = []
@@ -73,7 +73,7 @@ def check(name: str) -> Callable:
             t0 = time.perf_counter()
             try:
                 result = fn(*args, **kwargs)
-            except Exception as exc:  # noqa: BLE001 - a smoke test catches everything
+            except Exception as exc:
                 FAILED.append((name, f"{type(exc).__name__}: {exc}"))
                 print(f"  FAIL  {name}: {type(exc).__name__}: {exc}")
                 log.debug("%s", traceback.format_exc())
@@ -110,7 +110,10 @@ def stage_contracts() -> None:
     ok = PredictionRequest(smiles="CCO", disease_key="malaria_pf", region_code="PAK")
     assert ok.smiles == "CCO"
 
-    for bad in ({"smiles": "", "disease_key": "x"}, {"smiles": "C", "disease_key": "x", "year": 1800}):
+    for bad in (
+        {"smiles": "", "disease_key": "x"},
+        {"smiles": "C", "disease_key": "x", "year": 1800},
+    ):
         try:
             PredictionRequest(**bad)  # type: ignore[arg-type]
         except ValidationError:
@@ -183,6 +186,110 @@ def stage_split(cleaned: pd.DataFrame, scaffolds: list[str]):  # type: ignore[no
     assert sum(result.sizes) == len(cleaned)
     print(f"        sizes={result.sizes}, scaffolds={result.n_scaffolds}, overlap=0")
     return result
+
+
+@check("censored recovery: inactives survive")
+def stage_censored() -> None:
+    """Guard the phase-2 correction at the only level that matters: class balance.
+
+    The failure this catches is silent.  If the censoring logic regresses -- a flipped
+    inequality, a unit table that stops matching ChEMBL's spelling of micromolar --
+    nothing raises; the dataset simply loses its inactives again and every metric
+    downstream improves, which is exactly what makes it dangerous.  So the gate asserts
+    on the recovered balance, not on the absence of exceptions.
+    """
+    from dse.contracts.schemas import RawBioactivitySchema
+    from dse.ingest.clean import CensoredHandling, CleaningConfig, clean_bioactivity
+
+    now = datetime.now(UTC)
+    # Two measured actives and three compounds known only as "did not work".
+    smiles = [
+        "CC(=O)Nc1ccc(O)cc1",
+        "CN1C=NC2=C1C(=O)N(C)C(=O)N2C",
+        "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
+        "c1ccccc1C(=O)Nc1ccccc1",
+        "COc1ccc2cc(ccc2c1)C(C)C(=O)O",
+    ]
+    raw = pd.DataFrame(
+        {
+            "source": "chembl",
+            "source_record_id": [f"C{i}" for i in range(5)],
+            "molecule_id": [f"CHEMBL90{i}" for i in range(5)],
+            "smiles": smiles,
+            "target_organism": "Plasmodium falciparum",
+            "assay_id": ["A1", "A1", "A2", "A2", "A3"],
+            "standard_type": "IC50",
+            "standard_relation": ["=", "=", ">", ">", ">="],
+            "standard_value": [100.0, 50.0, 50_000.0, 100_000.0, 30_000.0],
+            "standard_units": "nM",
+            "pchembl_value": [7.0, 7.3, None, None, None],
+            "retrieved_at": now,
+        }
+    )
+    RawBioactivitySchema.validate(raw)
+
+    recovered, report = clean_bioactivity(raw, disease_key="malaria_pf")
+    dropped, _ = clean_bioactivity(
+        raw,
+        disease_key="malaria_pf",
+        config=CleaningConfig(censored_handling=CensoredHandling.DROP),
+    )
+
+    assert len(recovered) == 5, f"expected 5 molecules, got {len(recovered)}"
+    assert report.censored_labelled_inactive == 3, report.model_dump()
+    assert report.molecules_from_censored_only == 3
+    recovered_rate = float(recovered["activity_label"].mean())
+    dropped_rate = float(dropped["activity_label"].mean())
+    assert dropped_rate == 1.0, "the old policy should keep only the actives"
+    assert recovered_rate < dropped_rate, "recovery must reduce the positive rate"
+    # Every censored row carries a bound and no point value, and vice versa.
+    has_value = recovered["pchembl_value"].notna()
+    has_bound = recovered["pchembl_bound"].notna()
+    assert (has_value ^ has_bound).all(), "a row must carry a value or a bound, not both"
+    print(
+        f"        positive rate {dropped_rate:.2f} (drop) -> {recovered_rate:.2f} (recover); "
+        f"{report.censored_labelled_inactive} inactives restored"
+    )
+
+
+@check("assay-grouped split: no provenance leak")
+def stage_grouped_split() -> None:
+    """Phase 1 measured an assay ICC of 0.57, so assay membership has to be controlled.
+
+    A scaffold split does not do it.  This checks the grouped split holds its invariant
+    and that the combined scaffold+assay grouping is at least as strict.
+    """
+    from dse.splits.grouped import (
+        assay_components,
+        group_overlap,
+        grouped_split,
+        scaffold_assay_split,
+    )
+
+    # 40 compounds, 10 assays, every compound in exactly one assay.
+    assays = [f"A{i // 4}" for i in range(40)]
+    scaffolds = [f"S{i // 2}" for i in range(40)]
+
+    components = assay_components(assays)
+    result = grouped_split(components, fractions=(0.6, 0.2, 0.2), seed=42)
+    folds = [result.train_idx.tolist(), result.valid_idx.tolist(), result.test_idx.tolist()]
+    assert group_overlap(components.tolist(), folds) == 0, "assay leaked across folds"
+    assert sum(result.sizes) == len(assays)
+
+    # No assay may appear on two sides of the boundary.
+    assay_sets = [{assays[i] for i in fold} for fold in folds]
+    for i, left in enumerate(assay_sets):
+        for right in assay_sets[i + 1 :]:
+            assert not (left & right), f"assays {left & right} span folds"
+
+    combined = scaffold_assay_split(scaffolds, assays, fractions=(0.6, 0.2, 0.2), seed=42)
+    assert combined.group_overlap == 0
+    assert combined.n_groups <= result.n_groups, "combined grouping must not be finer"
+    print(
+        f"        assay groups={result.n_groups} sizes={result.sizes} overlap=0; "
+        f"combined groups={combined.n_groups}, largest "
+        f"{100 * combined.largest_group_fraction:.0f}% of data"
+    )
 
 
 @check("statistics: DeLong and corrections")
@@ -321,6 +428,8 @@ def main() -> int:
             _, scaffolds = featurised
             stage_split(cleaned, scaffolds)
         stage_provenance(cleaned)
+    stage_censored()
+    stage_grouped_split()
     stage_statistics()
     stage_epidemiology()
     if args.network:

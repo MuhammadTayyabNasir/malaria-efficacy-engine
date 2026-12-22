@@ -146,6 +146,27 @@ docs/                 SCM plan, test strategy, quality report
 
 ## Documentation
 
+Start here. These three carry the project's standing state, and are updated as work
+happens rather than written up afterwards:
+
+- [`docs/FRAMEWORK.md`](docs/FRAMEWORK.md) — how the engine is built, and the four steps
+  to add a second disease
+- [`docs/DECISIONS.md`](docs/DECISIONS.md) — every decision that would be expensive to
+  reverse, why it was made, and what evidence would change it
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — what is left, phase by phase, with an honest
+  completeness estimate and the debts carried openly
+
+Binding rules and evidence:
+
+- [`docs/EVALUATION_PROTOCOL.md`](docs/EVALUATION_PROTOCOL.md) — what may and may not be
+  reported as a result
+- [`docs/PRIOR_ART.md`](docs/PRIOR_ART.md) — the literature position, and what survives it
+- [`docs/FINDINGS_PHASE2.md`](docs/FINDINGS_PHASE2.md) — measurements, including where a
+  prediction was wrong
+- [`docs/adr/`](docs/adr/) — architecture decision records
+
+Process:
+
 - [`docs/SCM_PLAN.md`](docs/SCM_PLAN.md) — configuration identification, control,
   status accounting and audit
 - [`docs/TEST_STRATEGY.md`](docs/TEST_STRATEGY.md) — technique-to-requirement mapping

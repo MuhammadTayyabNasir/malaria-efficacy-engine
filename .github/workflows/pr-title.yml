@@ -1,10 +1,28 @@
 name: PR title
 
+# Deliberately `pull_request`, not `pull_request_target`.
+#
+# This check reads one field, github.event.pull_request.title, and needs no secrets,
+# no write access and no checkout.  pull_request_target exists for workflows that must
+# act on a fork with repository credentials, and it runs the workflow file from the
+# BASE branch rather than the pull request's own.  Using it here cost us twice:
+#
+#   1. It is the dangerous trigger.  It grants a write-capable GITHUB_TOKEN in the base
+#      context, which is exactly what a title lint should never hold.
+#   2. Because the base branch's copy is what executes, this workflow was unfixable
+#      from a pull request.  It failed at startup on every push from 2026-12-11 18:53
+#      onward, and a startup failure creates no job and therefore NO CHECK -- so
+#      `gh pr checks` listed 11 green checks, the pull request read MERGEABLE/CLEAN,
+#      and a completely dead workflow was invisible in every place anyone would look.
+#
+# With `pull_request` the file on the branch under review is the file that runs, so a
+# fix to this workflow is testable in the pull request that makes it.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -13,15 +31,24 @@ concurrency:
 jobs:
   conventional-title:
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
     steps:
       - name: Check Conventional Commits format
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         shell: bash
         run: |
+          set -euo pipefail
           pattern='^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9][a-z0-9./_-]*\))?!?: [^[:space:]].*$'
-          if [[ "$PR_TITLE" == *$'\n'* || ! "$PR_TITLE" =~ $pattern ]]; then
-            printf '%s\n' 'Use type(scope): summary, for example feat(splits): group by scaffold.'
+          printf 'Title: %s\n' "$PR_TITLE"
+          if [[ "$PR_TITLE" == *$'\n'* ]]; then
+            echo "::error::The pull request title must be a single line."
             exit 1
           fi
+          if [[ ! "$PR_TITLE" =~ $pattern ]]; then
+            echo "::error::Use type(scope): summary, for example feat(splits): group by scaffold."
+            echo "Allowed types: build chore ci docs feat fix perf refactor revert style test"
+            exit 1
+          fi
+          echo "Title follows Conventional Commits."
