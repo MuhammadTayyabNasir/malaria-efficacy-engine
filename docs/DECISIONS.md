@@ -610,3 +610,48 @@ Two limits must travel with every number it produces:
 wrong, most serious first; the first is that markers co-select rather than being in linkage
 equilibrium, in which case `Π q_c` **under**estimates failure and haplotype-level
 frequencies should replace the factorisation.
+
+---
+
+## D-19 — A failure probability must say where it came from, and there is no default
+
+**23 December 2026.** `φ` is the only input to Layer 4 that is not local. `π` comes from
+Layer 3 and already carries a `Provenance` recording whether it was measured for this
+region and year or imputed. `φ` carried nothing: it was a bare float, and a report had no
+way to distinguish a value observed in a trial from one a model produced or one copied
+across from a related compound.
+
+That matters more than it would for an ordinary field, because of what D-18's correction
+established: **the `EC50`-to-`φ` conversion does not exist.** Layer 1 predicts potency,
+potency is an `EC50`, and an `EC50` is meant to determine `φ`. Until that conversion is
+built, every `φ` reaching Layer 4 is supplied from outside the framework. A field recording
+that fact is the difference between a framework that is honest about being half-connected
+and one that merely looks finished.
+
+`GenotypeClass.phi_source` is now required and has **no default**, which is the whole point:
+
+- A default of `CLINICAL` would let an assumed number be reported as an observed one. That
+  is the failure mode this layer exists to prevent, in its most damaging direction.
+- A default of `ASSUMED` is safe but false: it would mislabel the published values the
+  layer is tested against, and a label nobody trusts is a label nobody reads.
+
+So omitting it is a `TypeError` at construction, in the same spirit as D-17 — a wall rather
+than a reminder. Forty-eight tests construct these objects and every one of them now states
+where its `φ` came from.
+
+`DecisionPolicy.require_clinical_phi` refuses to answer on a `φ` that was predicted or
+assumed. It is **off by default**, and that is a deliberate concession rather than an
+oversight: the published drug-by-genotype table this layer reproduces is itself partly
+inferred from a PK/PD model and partly adjusted by hand after consulting clinicians, so a
+policy demanding purely observed values would refuse the reference case. Turn it on for a
+number that will be reported.
+
+`Decision` gained `rests_on_predicted_phi` and `weakest_phi_source`, mirroring
+`rests_on_imputed` and `weakest_basis`. A withheld decision still reports them, so a caller
+can tell *why* it has no answer without reconstructing the inputs.
+
+One test, `test_nothing_in_the_framework_yet_produces_a_predicted_phi`, scans `src/` and
+asserts that nothing constructs `PhiSource.PREDICTED`. It passes today. It is there so that
+the day the calibration lands, the test fails and forces the write-up's claim that the
+chemistry layer is disconnected to be revised in the same change, rather than quietly
+surviving the thing that made it untrue.

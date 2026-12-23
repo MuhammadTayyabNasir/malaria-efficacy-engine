@@ -123,6 +123,40 @@ class Provenance(StrEnum):
     """Filled from a neighbouring year, a parent region or a model surface."""
 
 
+class PhiSource(StrEnum):
+    """Where a genotype class's failure probability ``phi`` came from.
+
+    ``phi`` is the one input to this layer that is not local: it is a property of the drug
+    against a genotype, not of the region.  It can therefore be supplied three ways, and a
+    report that cannot tell them apart would present a prediction as a measurement.  There
+    is deliberately no default: an unlabelled ``phi`` is refused at construction rather
+    than quietly treated as clinical.
+    """
+
+    CLINICAL = "clinical"
+    """Observed in, or calibrated against, genotype-stratified trial outcomes."""
+
+    PREDICTED = "predicted"
+    """Derived from a potency prediction through a pharmacokinetic/pharmacodynamic model.
+
+    Nothing in this repository produces such a value yet: the conversion from layer 1's
+    ``EC50`` to ``phi`` is not built, and ``docs/FAILURE_RESPONSE_CURVE.md`` section 7
+    item 6 records that the whole join is decorative until it is.  The member exists so
+    that the day one does exist, every consumer can already see which it is holding.
+    """
+
+    ASSUMED = "assumed"
+    """A stand-in -- a drug-class default, or a value carried from a related compound."""
+
+
+_PHI_ORDER: dict[PhiSource, int] = {
+    PhiSource.ASSUMED: 0,
+    PhiSource.PREDICTED: 1,
+    PhiSource.CLINICAL: 2,
+}
+"""Weakest first, so that ``min`` returns the weakest source in a set."""
+
+
 class EvidenceBasis(StrEnum):
     """How strongly the literature ties a marker to a drug, in WHO's own vocabulary."""
 
@@ -168,13 +202,16 @@ class GenotypeClass:
     for marker-carrying ones, and is **never 1**: see this module's docstring.
 
     ``local_frequency`` is ``pi``: the fraction of local parasites in this class, from
-    Layer 3.
+    Layer 3.  ``provenance`` records where that frequency came from; ``phi_source`` records
+    where ``failure_probability`` came from, which is a separate question with a separate
+    answer, and neither has a default.
     """
 
     label: str
     local_frequency: float
     failure_probability: float
     provenance: Provenance
+    phi_source: PhiSource
     is_resistant: bool = False
     """Marks this class as marker-carrying.  Used only by :attr:`ResponseCurve
     .LINEAR_SURVIVAL`, which has no ``phi`` to work from."""
@@ -223,6 +260,14 @@ class TherapyComponent:
         """``q_c``: this component's failure probability against a random local parasite."""
         return sum(item.local_frequency * item.failure_probability for item in self.classes)
 
+    def weakest_phi_source(self) -> PhiSource:
+        """The least well-founded ``phi`` among this component's classes."""
+        return min(
+            (item.phi_source for item in self.classes),
+            key=_PHI_ORDER.__getitem__,
+            default=PhiSource.ASSUMED,
+        )
+
     def resistant_frequency(self) -> float:
         """Local frequency of marker-carrying classes, for the legacy curve only."""
         return sum(item.local_frequency for item in self.classes if item.is_resistant)
@@ -241,6 +286,13 @@ class DecisionPolicy:
 
     response_curve: ResponseCurve = ResponseCurve.GENOTYPE_MIXTURE
     require_measured_resistance: bool = False
+    require_clinical_phi: bool = False
+    """Refuse to answer on any ``phi`` that was predicted or assumed rather than observed.
+
+    Off by default, because the published table this layer reproduces is itself partly
+    model-inferred and partly adjusted by hand, so insisting on purely clinical values
+    would refuse the reference case.  Turn it on for a reported number.
+    """
     frequency_tolerance: float = 1e-3
 
     def __post_init__(self) -> None:
@@ -300,7 +352,9 @@ class Decision:
     component_failures: dict[str, float]
     chemistry_score: float
     rests_on_imputed: bool
+    rests_on_predicted_phi: bool
     weakest_basis: EvidenceBasis
+    weakest_phi_source: PhiSource
     curve: ResponseCurve
 
     @property
@@ -317,6 +371,14 @@ def _weakest(components: tuple[TherapyComponent, ...]) -> EvidenceBasis:
     )
 
 
+def _weakest_phi(components: tuple[TherapyComponent, ...]) -> PhiSource:
+    return min(
+        (item.weakest_phi_source() for item in components),
+        key=_PHI_ORDER.__getitem__,
+        default=PhiSource.ASSUMED,
+    )
+
+
 def _withhold(inputs: DecisionInputs, reason: str, curve: ResponseCurve) -> Decision:
     return Decision(
         inchikey=inputs.inchikey,
@@ -328,9 +390,44 @@ def _withhold(inputs: DecisionInputs, reason: str, curve: ResponseCurve) -> Deci
         component_failures={},
         chemistry_score=inputs.chemistry_score,
         rests_on_imputed=False,
+        rests_on_predicted_phi=False,
         weakest_basis=_weakest(inputs.components),
+        weakest_phi_source=_weakest_phi(inputs.components),
         curve=curve,
     )
+
+
+def _policy_refusal(inputs: DecisionInputs, policy: DecisionPolicy) -> str | None:
+    """Refusals that come from the caller's policy rather than from missing data.
+
+    Split out from :func:`_refusal` so that neither function hides a branch behind a
+    length limit.  Both flags are off by default; each exists so that a report which must
+    rest only on observation can say so in one place instead of auditing its inputs.
+    """
+    if policy.require_measured_resistance:
+        imputed = sorted(
+            item.name
+            for item in inputs.components
+            if any(cls.provenance is Provenance.IMPUTED for cls in item.classes)
+        )
+        if imputed:
+            return (
+                "This policy requires measured genotype frequencies, and these are imputed: "
+                f"{', '.join(imputed)}."
+            )
+    if policy.require_clinical_phi:
+        unobserved = sorted(
+            f"{item.name} ({item.weakest_phi_source().value})"
+            for item in inputs.components
+            if item.weakest_phi_source() is not PhiSource.CLINICAL
+        )
+        if unobserved:
+            return (
+                "This policy requires failure probabilities observed in trials, and these "
+                f"are not: {', '.join(unobserved)}. A predicted or assumed phi may be "
+                "reported as such, but not as a measured treatment-failure rate."
+            )
+    return None
 
 
 def _refusal(inputs: DecisionInputs, policy: DecisionPolicy) -> str | None:
@@ -364,18 +461,7 @@ def _refusal(inputs: DecisionInputs, policy: DecisionPolicy) -> str | None:
             f"Genotype frequencies do not account for every local parasite: {', '.join(short)}. "
             "Renormalising would assume the unaccounted parasites resemble the accounted ones."
         )
-    if policy.require_measured_resistance:
-        imputed = sorted(
-            item.name
-            for item in inputs.components
-            if any(cls.provenance is Provenance.IMPUTED for cls in item.classes)
-        )
-        if imputed:
-            return (
-                "This policy requires measured genotype frequencies, and these are imputed: "
-                f"{', '.join(imputed)}."
-            )
-    return None
+    return _policy_refusal(inputs, policy)
 
 
 def decide(inputs: DecisionInputs, *, policy: DecisionPolicy | None = None) -> Decision:
@@ -411,6 +497,12 @@ def decide(inputs: DecisionInputs, *, policy: DecisionPolicy | None = None) -> D
             for item in inputs.components
             for cls in item.classes
         ),
+        rests_on_predicted_phi=any(
+            cls.phi_source is not PhiSource.CLINICAL
+            for item in inputs.components
+            for cls in item.classes
+        ),
         weakest_basis=_weakest(inputs.components),
+        weakest_phi_source=_weakest_phi(inputs.components),
         curve=policy.response_curve,
     )

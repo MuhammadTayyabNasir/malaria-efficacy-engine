@@ -13,16 +13,19 @@ from Nguyen et al.'s 64-genotype table, as recorded in `docs/FAILURE_RESPONSE_CU
 from __future__ import annotations
 
 import math
+import pathlib
 
 import numpy as np
 import pytest
 
+import dse
 from dse.decision import (
     Decision,
     DecisionInputs,
     DecisionPolicy,
     EvidenceBasis,
     GenotypeClass,
+    PhiSource,
     Provenance,
     ResponseCurve,
     TherapyComponent,
@@ -30,6 +33,8 @@ from dse.decision import (
 )
 
 # Nguyen et al., monotherapy failure probabilities (phi).
+_CLIN = PhiSource.CLINICAL
+
 ART_WT, ART_RES = 0.311, 0.759
 PPQ_WT, PPQ_RES = 0.101, 0.787
 LUM_86Y, LUM_N86 = 0.172, 0.281
@@ -42,19 +47,29 @@ def _component(
     phi_wt: float,
     phi_res: float,
     provenance: Provenance = Provenance.MEASURED,
+    phi_source: PhiSource = PhiSource.CLINICAL,
     basis: EvidenceBasis = EvidenceBasis.VALIDATED,
 ) -> TherapyComponent:
     """A two-class component, which the published table makes exact for art, PPQ and MQ."""
     return TherapyComponent(
         name=name,
         classes=(
-            GenotypeClass(f"{name}_wt", 1.0 - resistant_fraction, phi_wt, provenance),
+            GenotypeClass(f"{name}_wt", 1.0 - resistant_fraction, phi_wt, provenance, phi_source),
             GenotypeClass(
-                f"{name}_res", resistant_fraction, phi_res, provenance, is_resistant=True
+                f"{name}_res",
+                resistant_fraction,
+                phi_res,
+                provenance,
+                phi_source,
+                is_resistant=True,
             ),
         ),
         basis=basis,
     )
+
+
+_ART = _component("artemisinin", resistant_fraction=0.2, phi_wt=ART_WT, phi_res=ART_RES)
+"""A component whose phi values are the published clinical ones."""
 
 
 def _inputs(
@@ -362,8 +377,10 @@ def test_unaccounted_parasites_are_refused_rather_than_renormalised() -> None:
                 TherapyComponent(
                     "artemisinin",
                     (
-                        GenotypeClass("wt", 0.5, ART_WT, Provenance.MEASURED),
-                        GenotypeClass("res", 0.2, ART_RES, Provenance.MEASURED, is_resistant=True),
+                        GenotypeClass("wt", 0.5, ART_WT, Provenance.MEASURED, _CLIN),
+                        GenotypeClass(
+                            "res", 0.2, ART_RES, Provenance.MEASURED, _CLIN, is_resistant=True
+                        ),
                     ),
                     EvidenceBasis.VALIDATED,
                 ),
@@ -383,9 +400,14 @@ def test_a_small_rounding_shortfall_is_tolerated() -> None:
                 TherapyComponent(
                     "artemisinin",
                     (
-                        GenotypeClass("wt", 0.7, ART_WT, Provenance.MEASURED),
+                        GenotypeClass("wt", 0.7, ART_WT, Provenance.MEASURED, _CLIN),
                         GenotypeClass(
-                            "res", 0.2999, ART_RES, Provenance.MEASURED, is_resistant=True
+                            "res",
+                            0.2999,
+                            ART_RES,
+                            Provenance.MEASURED,
+                            _CLIN,
+                            is_resistant=True,
                         ),
                     ),
                     EvidenceBasis.VALIDATED,
@@ -491,18 +513,18 @@ def test_a_chemistry_score_outside_zero_to_one_is_refused(score: float) -> None:
 @pytest.mark.parametrize("value", [-0.1, 1.1, math.nan])
 def test_a_frequency_outside_zero_to_one_is_refused(value: float) -> None:
     with pytest.raises(ValueError, match="local_frequency"):
-        GenotypeClass("wt", value, 0.3, Provenance.MEASURED)
+        GenotypeClass("wt", value, 0.3, Provenance.MEASURED, _CLIN)
 
 
 @pytest.mark.parametrize("value", [-0.1, 1.1, math.nan])
 def test_a_failure_probability_outside_zero_to_one_is_refused(value: float) -> None:
     with pytest.raises(ValueError, match="failure_probability"):
-        GenotypeClass("wt", 0.5, value, Provenance.MEASURED)
+        GenotypeClass("wt", 0.5, value, Provenance.MEASURED, _CLIN)
 
 
 def test_an_unlabelled_genotype_class_is_refused() -> None:
     with pytest.raises(ValueError, match="labelled"):
-        GenotypeClass("", 0.5, 0.3, Provenance.MEASURED)
+        GenotypeClass("", 0.5, 0.3, Provenance.MEASURED, _CLIN)
 
 
 def test_an_unnamed_component_is_refused() -> None:
@@ -515,8 +537,8 @@ def test_naming_a_genotype_class_twice_is_refused() -> None:
         TherapyComponent(
             "artemisinin",
             (
-                GenotypeClass("wt", 0.5, ART_WT, Provenance.MEASURED),
-                GenotypeClass("wt", 0.5, ART_RES, Provenance.MEASURED),
+                GenotypeClass("wt", 0.5, ART_WT, Provenance.MEASURED, _CLIN),
+                GenotypeClass("wt", 0.5, ART_RES, Provenance.MEASURED, _CLIN),
             ),
         )
 
@@ -539,3 +561,117 @@ def test_the_decision_carries_the_region_and_year_it_answered_for() -> None:
 
     assert isinstance(decision, Decision)
     assert (decision.region_code, decision.year) == ("UGA", 2024)
+
+
+# ---------------------------------------------------------------------------
+# Where phi came from.  phi is the only input here that is not local, and until the
+# EC50-to-phi conversion exists it is supplied from outside the framework entirely.
+# These tests are about keeping that visible rather than about the arithmetic.
+# ---------------------------------------------------------------------------
+
+
+def test_a_failure_probability_cannot_be_supplied_without_saying_where_it_came_from() -> None:
+    """The field has no default, so forgetting it is a TypeError and not a silent default.
+
+    A default of ``CLINICAL`` would let an assumed number be reported as an observed one,
+    and a default of ``ASSUMED`` would mislabel the published values this layer reproduces.
+    Neither is safe, so there is no default.
+    """
+    with pytest.raises(TypeError, match="phi_source"):
+        GenotypeClass("wt", 0.5, ART_WT, Provenance.MEASURED)  # type: ignore[call-arg]
+
+
+def test_the_weakest_phi_source_in_a_component_is_the_one_reported() -> None:
+    component = TherapyComponent(
+        "artemisinin",
+        (
+            GenotypeClass("wt", 0.5, ART_WT, Provenance.MEASURED, PhiSource.CLINICAL),
+            GenotypeClass("res", 0.5, ART_RES, Provenance.MEASURED, PhiSource.ASSUMED),
+        ),
+        EvidenceBasis.VALIDATED,
+    )
+    assert component.weakest_phi_source() is PhiSource.ASSUMED
+
+
+def test_a_decision_resting_on_a_predicted_phi_says_so() -> None:
+    decision = decide(
+        _inputs(
+            components=(
+                _component(
+                    "artemisinin",
+                    resistant_fraction=0.2,
+                    phi_wt=ART_WT,
+                    phi_res=ART_RES,
+                    phi_source=PhiSource.PREDICTED,
+                ),
+            )
+        )
+    )
+    assert decision.answered
+    assert decision.rests_on_predicted_phi
+    assert decision.weakest_phi_source is PhiSource.PREDICTED
+
+
+def test_a_decision_on_clinical_values_is_not_flagged_as_predicted() -> None:
+    decision = decide(_inputs(components=(_ART,)))
+    assert decision.answered
+    assert not decision.rests_on_predicted_phi
+    assert decision.weakest_phi_source is PhiSource.CLINICAL
+
+
+def test_a_strict_policy_refuses_a_phi_that_was_not_observed() -> None:
+    inputs = _inputs(
+        components=(
+            _component(
+                "artemisinin",
+                resistant_fraction=0.2,
+                phi_wt=ART_WT,
+                phi_res=ART_RES,
+                phi_source=PhiSource.ASSUMED,
+            ),
+        )
+    )
+    decision = decide(inputs, policy=DecisionPolicy(require_clinical_phi=True))
+    assert not decision.answered
+    assert decision.probability is None
+    assert decision.withheld is not None
+    assert "artemisinin (assumed)" in decision.withheld
+    assert "measured treatment-failure rate" in decision.withheld
+
+
+def test_the_strict_policy_is_off_by_default_because_the_reference_values_are_mixed() -> None:
+    """The published table is partly model-inferred and partly adjusted by hand.
+
+    Requiring purely clinical values by default would refuse the very case this layer is
+    tested against, so the flag exists and is off.  ``docs/FAILURE_RESPONSE_CURVE.md``
+    section 3.1 records how the table was assembled.
+    """
+    assert DecisionPolicy().require_clinical_phi is False
+    assert decide(_inputs(components=(_ART,))).answered
+
+
+def test_a_withheld_decision_still_reports_where_its_phi_would_have_come_from() -> None:
+    decision = decide(
+        _inputs(components=(TherapyComponent("artemisinin", (), EvidenceBasis.VALIDATED),))
+    )
+    assert not decision.answered
+    assert decision.weakest_phi_source is PhiSource.ASSUMED
+    assert not decision.rests_on_predicted_phi
+
+
+def test_nothing_in_the_framework_yet_produces_a_predicted_phi() -> None:
+    """Pins the gap this layer is waiting on, so a report cannot overstate the join.
+
+    Layer 1 predicts potency, potency is an ``EC50``, and an ``EC50`` is meant to determine
+    ``phi``.  That conversion is not built, so every ``phi`` reaching layer 4 today is
+    supplied from outside.  If this test ever fails because a caller inside ``src``
+    constructs ``PhiSource.PREDICTED``, the calibration has arrived and the write-up's
+    claim that the chemistry layer is disconnected must be revised in the same change.
+    """
+    source_root = pathlib.Path(dse.__file__).parent
+    producers = sorted(
+        path.relative_to(source_root).as_posix()
+        for path in source_root.rglob("*.py")
+        if "PhiSource.PREDICTED" in path.read_text(encoding="utf-8") and path.name != "combine.py"
+    )
+    assert producers == [], f"a predicted phi is now produced by {producers}"
