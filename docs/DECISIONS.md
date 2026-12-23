@@ -307,3 +307,37 @@ configuration alone. `cleaner_version` is the same pattern. So the rule is: a fi
 stage hash either changes that stage's output, *or* is declared a cache key and documented
 as one. What is forbidden is the third case — a field that reads as a behavioural choice,
 is offered to users as one, and silently is not.
+
+## D-15 — An interval that is not identified is withheld, never printed narrow
+
+**22 December 2026.** When a cluster bootstrap resamples fewer clusters than the
+requested quantile needs, `bootstrap_ci` returns the point estimate, no bounds, and an
+`interval_suppressed` string saying why. It does not return a narrow interval.
+
+**The floor is derived, not chosen.** A cluster bootstrap over *k* clusters draws
+multisets of size *k* from *k*, of which there are exactly `C(2k-1, k)`. The finest tail
+probability such a draw distribution can express is `1 / C(2k-1, k)`, so an `alpha/2`
+quantile is not identified unless `C(2k-1, k) >= 2/alpha`. At alpha = 0.05 that needs 40
+distinct resamples, and the counts run 1, 3, 10, 35, 126 for k = 1 to 5. **Five clusters
+is the floor; four is not a near miss but a quantile that does not exist.**
+
+**Why it was needed.** Correcting the assay grouping collapses the screen regime's four
+assays into one component. With one cluster every bootstrap draw is the identical row
+set, so both bounds equal the point estimate: an interval of **zero width**, which prints
+as `[0.83, 0.83]` and reads as an extraordinarily precise result. The corrected
+clustering does not repair screen's intervals — screen was already at two clusters — it
+removes them, and that has to be visible rather than cosmetic.
+
+**What this is not.** The floor is a *necessary* condition and nothing more. Interval
+coverage under clustering needs far more than five clusters; the literature works in the
+tens. Above the floor a narrow interval from few clusters is still weak evidence, which
+is why `n_clusters` is reported beside every interval. Below it the interval is
+undefined, and that is a stronger statement than "unreliable" — which is why it is
+enforced in code rather than noted in prose.
+
+**Scope.** Enforced in `dse.eval.metrics.bootstrap_ci` and, because it has its own
+resampling loop, separately in `paired_leakage_gap` in the Kaggle baseline script, which
+cross-checks its locally computed floor against the library's at import. Row resampling
+is exempt: all-singleton clusters fall back to row draws, which has its own documented
+weakness and is not a degenerate cluster bootstrap. `min_clusters=1` opts out, for tests
+of resampling mechanics only.

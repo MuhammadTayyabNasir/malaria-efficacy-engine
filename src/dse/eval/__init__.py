@@ -11,6 +11,7 @@ from dse.eval.metrics import (
     enrichment_factor,
     evaluate_ranking,
     matthews_corrcoef_at,
+    minimum_clusters,
     rie,
     roc_auc,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "enrichment_factor",
     "evaluate_ranking",
     "matthews_corrcoef_at",
+    "minimum_clusters",
     "rie",
     "roc_auc",
 ]

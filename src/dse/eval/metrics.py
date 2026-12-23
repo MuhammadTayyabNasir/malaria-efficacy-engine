@@ -47,6 +47,7 @@ class _BootstrapResult(TypedDict):
     upper: float | None
     n_usable: int
     n_clusters: int | None
+    interval_suppressed: str | None
 
 
 class _DeLongResult(TypedDict):
@@ -300,6 +301,65 @@ def calibration_report(
     }
 
 
+def minimum_clusters(alpha: float) -> int:
+    """Fewest clusters for which a two-sided ``alpha`` percentile interval is defined.
+
+    A cluster bootstrap over *k* clusters draws multisets of size *k* from *k*, of which
+    there are exactly ``C(2k-1, k)`` distinct ones.  The finest tail probability such a
+    draw distribution can express is ``1 / C(2k-1, k)``, so the requested ``alpha / 2``
+    quantile is not identified at all unless ``C(2k-1, k) >= 2 / alpha``.  At the default
+    alpha of 0.05 that needs 40 distinct resamples, and the counts run 1, 3, 10, 35, 126
+    for k = 1 to 5 -- so **five clusters** is the floor, and four is not a near miss but a
+    quantile that does not exist.
+
+    This is a necessary condition and emphatically not a sufficient one.  Interval
+    *coverage* under clustering needs far more than five clusters; the literature works
+    in the tens.  Below this floor the interval is undefined, which is a different and
+    much stronger statement than "unreliable", and is why it is enforced rather than
+    warned about.  Above it, a narrow interval from few clusters is still weak evidence
+    and ``n_clusters`` is reported so a reader can see how weak.
+
+    The degenerate case the rule exists for: with one cluster every draw is the identical
+    row set, so both bounds equal the point estimate and the interval has zero width.
+    Printed as "[0.83, 0.83]" that reads as an extraordinarily precise result when it is
+    the absence of one.
+    """
+    if not math.isfinite(alpha) or alpha <= 0 or alpha >= 1:
+        raise ValueError("alpha must be in (0, 1).")
+    needed = 2.0 / alpha
+    k = 1
+    while math.comb(2 * k - 1, k) < needed:
+        k += 1
+    return k
+
+
+def _unidentified_interval(
+    n_clusters: int | None,
+    *,
+    alpha: float,
+    min_clusters: int | None,
+    clustered: bool,
+) -> str | None:
+    """Why no interval can be reported, or None when one can.
+
+    ``clustered`` is False when clusters were not actually resampled: where every cluster
+    is a singleton the bootstrap falls back to row draws, and ``n_clusters`` then equals
+    the row count, so the floor does not apply.  Row resampling has its own documented
+    weakness and is not a degenerate cluster bootstrap.
+    """
+    if not clustered or n_clusters is None:
+        return None
+    floor = minimum_clusters(alpha) if min_clusters is None else min_clusters
+    if n_clusters >= floor:
+        return None
+    return (
+        f"{n_clusters} clusters cannot identify an alpha={alpha} interval; {floor} are "
+        f"needed because a cluster bootstrap over {n_clusters} clusters has only "
+        f"{math.comb(2 * n_clusters - 1, n_clusters)} distinct resamples. The point "
+        "estimate stands; the interval does not exist and is not reported as a narrow one."
+    )
+
+
 def bootstrap_ci(
     y_true: ArrayLike,
     scores: ArrayLike,
@@ -309,6 +369,7 @@ def bootstrap_ci(
     n: int = 1000,
     seed: int = 42,
     alpha: float = 0.05,
+    min_clusters: int | None = None,
 ) -> _BootstrapResult:
     """Return a two-sided percentile interval from paired bootstrap draws.
 
@@ -325,6 +386,12 @@ def bootstrap_ci(
     are usable, both bounds are None. The original-sample estimate and
     each usable draw must produce a finite metric. Alpha is the total
     tail probability in (0, 1).
+
+    When clusters are actually resampled and there are fewer than
+    :func:`minimum_clusters` of them, the requested quantile is not identified: both
+    bounds are returned as None and ``interval_suppressed`` names the reason. The point
+    estimate is unaffected and is still returned. Pass ``min_clusters`` to override the
+    floor -- use 1 only to exercise resampling mechanics, never to publish a number.
 
     Obuchowski (Biometrics, 1997, doi:10.2307/2533958) extends AUC variance
     estimation to clustered data. This function uses a cluster bootstrap;
@@ -376,6 +443,19 @@ def bootstrap_ci(
             "upper": None,
             "n_usable": 0,
             "n_clusters": n_clusters,
+            "interval_suppressed": "No bootstrap draw contained both classes.",
+        }
+    unidentified = _unidentified_interval(
+        n_clusters, alpha=alpha, min_clusters=min_clusters, clustered=bool(cluster_rows)
+    )
+    if unidentified is not None:
+        return {
+            "estimate": estimate,
+            "lower": None,
+            "upper": None,
+            "n_usable": len(draws),
+            "n_clusters": n_clusters,
+            "interval_suppressed": unidentified,
         }
     lower, upper = np.quantile(draws, [alpha / 2, 1 - alpha / 2])
     return {
@@ -384,6 +464,7 @@ def bootstrap_ci(
         "upper": float(upper),
         "n_usable": len(draws),
         "n_clusters": n_clusters,
+        "interval_suppressed": None,
     }
 
 

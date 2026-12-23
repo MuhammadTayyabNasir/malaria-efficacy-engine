@@ -263,8 +263,11 @@ data-flow gate pass. Smoke passes.
 2. **Re-run phase 3** with the corrected grouping, and publish the comparison rather than
    quietly replacing the old figures. Expect `screen` to come back infeasible and decide
    beforehand what is reported in its place.
-3. **Decide what a zero-width interval prints as.** Screen's clustering degenerates to one
-   component; an interval of zero width must not be shown as a narrow one.
+3. ~~Decide what a zero-width interval prints as.~~ **Decided and implemented** — D-15.
+   Below the identifiability floor (five clusters at alpha = 0.05, derived from the
+   `C(2k-1, k)` resample count) the point estimate is reported and the interval is
+   withheld with a stated reason. Screen will therefore return point estimates and no
+   intervals, which is the honest form of that result rather than a cosmetic one.
 4. **Make `Evaluation.skipped` readable.** A skipped protocol is currently invisible to any
    caller that reads only `evaluation.scores`.
 5. The epidemiology layer, the serving layer, and the rest of the review list.

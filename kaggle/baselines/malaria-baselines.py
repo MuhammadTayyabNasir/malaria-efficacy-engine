@@ -30,6 +30,12 @@ FRACTIONS = (0.8, 0.1, 0.1)
 SEED = 42
 N_BOOTSTRAP = 10_000
 ALPHA = 0.05
+# Fewest clusters for which a two-sided ALPHA percentile interval is identified: a
+# cluster bootstrap over k clusters has C(2k-1, k) distinct resamples, and the finest
+# tail probability it can express is the reciprocal of that. Computed here rather than
+# imported because RESULTS is built before the library is installed; checked against
+# dse.eval.minimum_clusters once it is.
+MIN_CLUSTERS = next(k for k in range(1, 64) if math.comb(2 * k - 1, k) >= 2 / ALPHA)
 EARLY_FRACTIONS = (0.01, 0.05)
 BEDROC_ALPHA = 20.0
 REPLICATE_SD = 0.4533
@@ -138,6 +144,15 @@ RESULTS = {
         "bootstrap": {
             "draws": N_BOOTSTRAP,
             "confidence_level": 1 - ALPHA,
+            "minimum_clusters": MIN_CLUSTERS,
+            "interval_suppression_rule": (
+                "A cluster bootstrap over k clusters has C(2k-1, k) distinct resamples; "
+                "below 2/alpha of them the requested quantile is not identified, so the "
+                "interval is omitted and interval_suppressed says why. The point estimate "
+                "is still reported. This is what the screen regime now returns: its whole "
+                "assay footprint collapses to one component, and one cluster makes every "
+                "draw identical."
+            ),
             "cluster_id": "assay_component (connected components of assay_ids)",
             "method": "Unstratified whole-assay percentile bootstrap; single-class draws skipped.",
         },
@@ -217,6 +232,9 @@ from dse.splits.grouped import (  # noqa: E402
     grouped_split,
 )
 from dse.splits.scaffold import group_by_scaffold, scaffold_split  # noqa: E402
+
+if metrics.minimum_clusters(ALPHA) != MIN_CLUSTERS:
+    raise SystemExit("Interval identifiability floor disagrees with the library")
 
 FEATURE_SCHEMA = describe_feature_block(bits=FP_BITS, radius=FP_RADIUS)
 if FEATURE_SCHEMA["n_features"] != N_FEATURES:
@@ -485,6 +503,7 @@ def final_report(
                 "upper": None,
                 "n_usable": 0,
                 "n_clusters": int(np.unique(assays).size),
+                "interval_suppressed": "The test fold holds a single class.",
             }
             for name in ("average_precision", "roc_auc")
         }
@@ -528,14 +547,31 @@ def paired_leakage_gap(first: tuple, second: tuple) -> dict:
         if not y1.any() or y1.all() or not y2.any() or y2.all():
             continue
         draws.append(stats(y1, first[1][indices[0]]) - stats(y2, second[1][indices[1]]))
-    bounds = np.quantile(draws, [ALPHA / 2, 1 - ALPHA / 2], axis=0) if draws else None
+    # Same identifiability floor the library enforces: below it the requested quantile
+    # does not exist, so the gap is reported as a point estimate with no interval rather
+    # than as a spuriously tight one. This path has its own resampling loop and so needs
+    # its own check -- it does not go through metrics.bootstrap_ci.
+    floor = MIN_CLUSTERS
+    suppressed = (
+        None
+        if len(assays) >= floor
+        else (
+            f"{len(assays)} clusters cannot identify an alpha={ALPHA} interval; "
+            f"{floor} are needed. The point estimate stands."
+        )
+    )
+    usable = bool(draws) and suppressed is None
+    bounds = np.quantile(draws, [ALPHA / 2, 1 - ALPHA / 2], axis=0) if usable else None
     return {
         name: {
             "estimate": float(estimate[i]),
-            "lower": float(bounds[0, i]) if draws else None,
-            "upper": float(bounds[1, i]) if draws else None,
+            "lower": float(bounds[0, i]) if usable else None,
+            "upper": float(bounds[1, i]) if usable else None,
             "n_clusters": len(assays),
             "n_usable": len(draws),
+            "interval_suppressed": (
+                suppressed if suppressed else (None if draws else "No usable paired draw.")
+            ),
         }
         for i, name in enumerate(("roc_auc", "ap_over_prevalence"))
     }
