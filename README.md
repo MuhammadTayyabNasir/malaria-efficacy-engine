@@ -30,15 +30,20 @@ to put the same compound in train and test at once.
 ```
   chemistry      ChEMBL ─► ingest ─► clean ─► featurise ─► split ─► model ─► evaluate
   (layer 1)      (audited)           (RDKit)                        │
-                                                                    │ one score per compound,
+                                                                    ╎ one score per compound,
                                                                     ╎ reported — not multiplied in
   mechanism      resistance-marker knowledge base ──────┐           ╎
   (layer 2)      (17 drugs, 18 sources, cited)          │           ╎
-                                                        ├──────────►▼
-  epidemiology   WHO GHO  (incidence, trend, markers) ──┘        decision  ─►  P(works)
-  (layer 3)      NASA POWER (mosquito-pressure covariates)       (layer 4)     | refusal
-                                                                               | withheld
+                                                        ├─ assemble ─►  decision  ─►  P(works)
+  epidemiology   marker frequencies by region & allele ─┘              (layer 4)   |  refusal
+  (layer 3)      WHO GHO incidence and trend                                       |  withheld
+                 NASA POWER mosquito-pressure covariates
 ```
+
+Layers 2 and 3 meet in [`dse.decision.assemble`](src/dse/decision/assemble.py), which turns a
+drug's markers and their local allele frequencies into the genotype mixture Layer 4 decides
+on — and refuses, rather than guessing, when the evidence will not support one. See
+[`docs/LAYER3_WIRING.md`](docs/LAYER3_WIRING.md).
 
 **Input:** one SMILES string + a disease key + a region code.
 
@@ -146,7 +151,8 @@ pytest -m boundary            # boundary-value analysis only
 python scripts/quality/dfg_coverage.py src   # data-flow coverage
 ```
 
-Coverage gate is **85% with branch coverage**, enforced in `pyproject.toml` and in CI.
+Coverage gate is **88% with branch coverage**, enforced in `pyproject.toml` and in CI. It is a
+ratchet rather than a target: critical paths are tested first, and the number follows.
 
 ---
 
@@ -160,9 +166,11 @@ src/dse/              the generic engine — knows nothing about malaria
   splits/             scaffold / balanced / stratified splitters with leak detection
   models/             the model zoo
   evaluation/         metrics and inferential statistics
-  explain/            SHAP, split into chemical vs epidemiological families
+  decision/           layer 4: the answer, and the layer-2/3 join that feeds it
+  mechanism/          layer 2: the curated resistance-marker knowledge base
+  explain/            EMPTY STUB — no applicability domain, no per-prediction uncertainty
   pipeline/           stage orchestration as an explicit state machine
-src/malaria/          the malaria instantiation — configuration, not code
+src/malaria/          DEAD — superseded by src/dse/studies/malaria_falciparum.py
 kaggle/               notebooks that run the heavy stages
 tests/                unit, boundary, fsm, markov, property, integration
 docs/                 SCM plan, test strategy, quality report
@@ -175,6 +183,8 @@ happens rather than written up afterwards:
 
 - [`docs/ARCHITECTURE_LAYERS.md`](docs/ARCHITECTURE_LAYERS.md) — the four layers, which
   three of them join, what each number is allowed to mean, and what is not built
+- [`docs/LAYER3_WIRING.md`](docs/LAYER3_WIRING.md) — how Layer 3 reaches Layer 4, the one
+  assumption it rests on, and the five things it refuses to guess
 - [`docs/FRAMEWORK.md`](docs/FRAMEWORK.md) — how Layer 1's engine is built, and the four
   steps to add a second disease
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — every decision that would be expensive to

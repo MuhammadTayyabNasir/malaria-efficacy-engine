@@ -79,7 +79,7 @@ set, and `docs/PRIOR_ART_GEOSPATIAL.md` records the search that established that
 | **Takes** | a region code and a year, or a year range |
 | **Returns** | incidence, trend, resistance-marker frequency; and separately, the environmental covariates that drive mosquito pressure |
 | **Where** | `src/dse/ingest/who_gho.py`, `src/dse/ingest/environment.py` |
-| **State** | **both ingesters built and tested; neither is wired into the pipeline** |
+| **State** | **both ingesters built and tested; the marker-frequency path reaches Layer 4, and no rows exist yet** |
 
 `who_gho.py` gives `build_epidemiology_table`, `attach_resistance` and `latest_year`.
 `environment.py` gives `build_environment_table` over NASA POWER daily data, with two
@@ -88,11 +88,22 @@ traps that were found by probing the API rather than by reading its documentatio
 which makes diurnal range about twice too wide if used naively; and `-999.0` fill values
 arrive inside an HTTP 200.
 
-Neither module is reachable from `StudyConfig` or `pipeline/registry.py`. **This is the
-largest piece of unfinished work in the framework**, and it is unfinished for a specific
-reason: `environment.py` needs a region-code-to-geography mapping that does not exist here,
-and the session that built it refused to invent coordinates to fill the gap. The verified
-route to that mapping is the Malaria Atlas Project's open admin-0 WFS service.
+Neither module is reachable from `StudyConfig` or `pipeline/registry.py`, **and neither
+should be** — that is the wall working, not a gap. This document first called the
+disconnection the largest piece of unfinished work; building it on 23 December showed the
+premise was wrong twice over, and [`LAYER3_WIRING.md`](LAYER3_WIRING.md) records both
+corrections. Layer 3 attaches to Layer 4, which is not a pipeline stage, so there was never a
+plugin to register. And what was actually missing was a *shape*: `EpidemiologySchema` carries
+one `resistance_fraction` per region-year, while a therapy's components are exposed to
+different genes, so one scalar cannot answer for both. `MarkerFrequencySchema` is that shape
+and `dse.decision.assemble` is the join.
+
+Two things remain, and they are separate from each other. **No frequency rows exist** — they
+need the WHO Malaria Threats Map download, whose personal-details and terms steps are the
+project owner's, and whose column layout is unseen, so no parser is written. And
+`environment.py` needs a region-code-to-geography mapping that does not exist here; the
+session that built it refused to invent coordinates, and the verified route is the Malaria
+Atlas Project's open admin-0 WFS service.
 
 ### Layer 4 — Decision
 
@@ -244,8 +255,10 @@ kind of overstatement this document exists to remove.
 
 | Gap | Status |
 |---|---|
-| **Layer 3 is unwired** | Both ingesters work; neither is reachable from `StudyConfig`. The largest remaining piece. |
-| **Region-code → geography mapping** | Absent. Blocks `environment.py`. Route verified: MAP's open admin-0 WFS. |
+| ~~**Layer 3 is unwired**~~ | **Addressed 23 December 2026 — and the premise was wrong.** Layer 3 attaches to Layer 4, not to the pipeline, so there was never a plugin to register. What was missing was a *shape*: `EpidemiologySchema`'s single `resistance_fraction` cannot answer for two genes at once. `MarkerFrequencySchema` and `dse.decision.assemble` close it. See [`LAYER3_WIRING.md`](LAYER3_WIRING.md). |
+| **No marker-frequency rows exist** | The shape is defined and tested; the rows need the WHO Malaria Threats Map download, whose personal-details and terms-acceptance steps are the project owner's. Until then every caller supplies its own. |
+| **No partner drug assembles** | WHO grades lumefantrine's and amodiaquine's markers `yet_to_be_validated`, and chloroquine and piperaquine are exposed to two genes each. So an ACT cannot be assembled as a pair from curated evidence; artemisinin's half can. Sulfadoxine–pyrimethamine is the one real combination that assembles whole. |
+| **Region-code → geography mapping** | Absent. Blocks `environment.py`, separately from the above. Route verified: MAP's open admin-0 WFS. |
 | **No serving layer** | `PredictionResponse` is declared in `contracts/schemas.py` and exercised by two test modules, and **nothing in `src/` constructs it**. |
 | **`PredictionResponse`'s shape is now wrong** | It promises one `efficacy_probability` with `epidemiological_attributions` beside `chemical_attributions` — a single blended number of exactly the kind this document finds the framework cannot compute. It predates the layer wall and needs redesigning around Layer 4's three outcomes, not filling in. |
 | **`src/dse/explain/` is empty** | No applicability domain in production, no per-prediction uncertainty. |
@@ -263,7 +276,8 @@ kind of overstatement this document exists to remove.
 | Layer 1 takes no part in Layer 4's arithmetic | `pytest tests/boundary/test_decision_layer.py -k chemistry` |
 | Nothing produces a predicted `φ` | `pytest tests/boundary/test_decision_layer.py -k ill_posed` |
 | The engine contains no disease | `pytest tests/boundary/test_pipeline_config.py` |
-| Layer 3 is unwired | `grep -rn 'who_gho\|environment' src/dse/pipeline/` returns nothing |
+| Layer 3 still does not touch the pipeline | `grep -rn 'who_gho\|environment' src/dse/pipeline/` returns nothing |
+| Layer 3 reaches Layer 4 | `pytest tests/boundary/test_decision_assembly.py` — 27 tests against the real knowledge base |
 | Nothing constructs `PredictionResponse` | `grep -rn 'PredictionResponse(' --include=*.py src/` returns only its definition |
 | The `EC50` verdict | `docs/EC50_CALIBRATION.md`, including its list of sources that could not be read |
 | The decision arithmetic | `docs/FAILURE_RESPONSE_CURVE.md` §3 |

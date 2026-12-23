@@ -226,12 +226,31 @@ framework has now twice established it cannot compute, so it is marked supersede
 being filled in by a serving layer. `README.md`, `FRAMEWORK.md`, `contracts/layers.py` and
 §6.3 of `FAILURE_RESPONSE_CURVE.md` each said otherwise and were corrected in place.
 
-**The next item in this phase is therefore Layer 3's wiring, not the regression.** Both
-ingesters are built, tested and registered with nothing, and `environment.py` is additionally
-blocked on a region-code-to-geography mapping that does not exist here — the verified route
-being the Malaria Atlas Project's open admin-0 WFS. Until that is done the framework's
-contribution runs on a knowledge base and hand-supplied frequencies, which is honest but is
-not the system the proposal describes.
+**The next item in this phase is therefore Layer 3's wiring, not the regression.**
+
+**Done the same day, and the item was misstated — see [`LAYER3_WIRING.md`](LAYER3_WIRING.md)
+and D-22.** "Wiring" was the wrong word twice. Layer 3 attaches to Layer 4, not to the
+pipeline, so there was no plugin to register and `pipeline/registry.py` is untouched; and what
+was actually missing was a shape, because `EpidemiologySchema`'s single `resistance_fraction`
+cannot answer for the two different genes a therapy's two components are exposed to.
+`MarkerFrequencySchema` is that shape and `dse.decision.assemble` is the join, under one stated
+assumption — alleles at one locus are mutually exclusive, so their frequencies add — which
+holds within a gene and makes the module refuse across genes.
+
+**What it showed is the item that replaces it.** Against the real knowledge base no partner
+drug assembles: lumefantrine and amodiaquine have no validated marker, chloroquine and
+piperaquine are exposed to two genes each. So an ACT cannot be assembled as a pair from
+curated evidence, and the framework's headline case needs the partner's numbers supplied by
+hand and labelled. Sulfadoxine–pyrimethamine runs end to end and is the only real combination
+that does.
+
+**Two blockers remain, and neither is code.** No marker-frequency rows exist: they need the
+WHO Malaria Threats Map's molecular-marker download, whose personal-details and
+terms-acceptance steps are the project owner's and whose column layout is unseen, so no parser
+is written against a guess. And `environment.py` is still blocked on a
+region-code-to-geography mapping — the verified route being the Malaria Atlas Project's open
+admin-0 WFS — which is independent of everything above, since mosquito-pressure covariates do
+not enter the decision arithmetic at all.
 
 Still binding: no phase may quote a Layer 4 output as a predicted treatment-failure rate
 until the identity-hidden back-test has been run, and every number it does produce must

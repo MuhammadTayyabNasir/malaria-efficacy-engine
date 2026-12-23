@@ -293,8 +293,54 @@ class EpidemiologySchema(pa.DataFrameModel):
         unique = ["disease_key", "region_code", "year"]
 
 
+class MarkerFrequencySchema(pa.DataFrameModel):
+    """Layer 3's output in the shape Layer 4 can consume: one row per allele, place, year.
+
+    :class:`EpidemiologySchema` carries a single ``resistance_fraction`` per region-year,
+    which is enough to colour a map and not enough to decide anything.  Layer 4 needs
+    ``pi`` *per drug component*, and a therapy's components are exposed to different genes:
+    artemisinin to ``pfk13``, the partner drug to ``pfmdr1`` or ``pfcrt``.  One scalar
+    cannot answer for both, so the two schemas coexist and this is the one
+    :mod:`dse.decision.assemble` reads.
+
+    ``denominator`` is required and must be at least one.  A frequency without the number
+    of parasites it was measured in is not a measurement -- 0.5 from two isolates and 0.5
+    from four hundred are different claims, and only the second should move a decision.
+    Nothing here enforces a minimum beyond one; it is recorded so a caller, and a reader,
+    can apply their own.
+    """
+
+    region_code: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2, "max_value": 8})
+    year: Series[int] = pa.Field(ge=EPI_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
+    #: Gene symbol as the mechanism knowledge base spells it, e.g. ``pfk13``.
+    marker_gene: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2})
+    #: Allele as the knowledge base spells it, e.g. ``C580Y``.  Nullable for markers that
+    #: are not a codon change at all, such as a copy-number amplification.
+    mutation: Series[str] = pa.Field(nullable=True)
+    marker_frequency: Series[float] = pa.Field(ge=RESISTANCE_MIN, le=RESISTANCE_MAX, nullable=False)
+    #: Isolates successfully genotyped at this locus.
+    denominator: Series[int] = pa.Field(ge=1, nullable=False)
+    #: True when the row was filled from a neighbouring year, a parent region or a surface
+    #: rather than reported for this region and year.
+    is_imputed: Series[bool] = pa.Field(nullable=False)
+    source: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2})
+
+    class Config:
+        strict = "filter"
+        coerce = True
+        unique = ["region_code", "year", "marker_gene", "mutation"]
+
+
 class JoinedDatasetSchema(pa.DataFrameModel):
-    """Stage 4 output: the modelling table.  One row per compound-disease-region triple."""
+    """Stage 4 output: the modelling table.  One row per compound-disease-region triple.
+
+    **Superseded; do not produce.**  One row per compound-region pair is the hundredfold
+    row inflation :mod:`dse.contracts.layers` exists to prevent -- it narrows every
+    bootstrap interval about tenfold and puts one compound in train and test at once.
+    Nothing in :mod:`dse` constructs it, and the join it describes happens at Layer 4
+    instead.  Kept for the same reason as :class:`PredictionResponse`: retiring a contract
+    in place says more than deleting it.  See decision D-21.
+    """
 
     inchikey: Series[str] = pa.Field(nullable=False)
     canonical_smiles: Series[str] = pa.Field(nullable=False)
@@ -671,6 +717,7 @@ __all__ = [
     "FeatureAttribution",
     "JoinedDatasetSchema",
     "LabelSource",
+    "MarkerFrequencySchema",
     "ModelCard",
     "PredictionRequest",
     "PredictionResponse",

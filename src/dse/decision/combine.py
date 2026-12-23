@@ -308,11 +308,13 @@ class DecisionInputs:
 
     ``chemistry_score`` is Layer 1's output, carried **for provenance and not used in the
     arithmetic**.  The literature review found that multiplying it into the answer is a
-    category error: Layer 1 predicts potency, which implies an ``EC50``, which implies the
-    monotherapy failure probability ``phi`` -- and that conversion is a PK/PD calibration
-    step this project has not built.  Until it is built, ``phi`` comes from outside and
-    **Layer 1 does not reach Layer 4 at all**.  That is an honest gap in the framework, not
-    a detail; it is recorded in D-18 and in the roadmap.
+    category error, and the conversion that was to replace it **cannot be built**: the
+    published model's ``EC50`` is dimensionless, Layer 1 emits a binary label rather than a
+    potency, and substituting real potencies returns ``phi`` of 0.001 to 0.004 for every
+    drug.  ``phi`` therefore comes from outside and **Layer 1 does not reach Layer 4 at
+    all**.  That is a finding rather than a gap awaiting a calculation; it is recorded in
+    D-20, argued in ``docs/EC50_CALIBRATION.md``, and its consequence for what this
+    framework may claim is in ``docs/ARCHITECTURE_LAYERS.md``.
 
     The field is a float rather than an array so that a feature matrix cannot be passed
     here even by mistake; see :mod:`dse.contracts.layers`.

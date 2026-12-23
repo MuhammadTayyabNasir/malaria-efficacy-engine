@@ -756,3 +756,74 @@ conversion D-20 found ill-posed. No source behaviour changes.
 genotype-stratified clinical outcomes, not against held-out IC50s. That would reopen D-20
 first; this decision follows it. Note that a perfectly calibrated pIC50 regression would
 still be a laboratory IC50 and would not by itself suffice.
+
+## D-22 — Layer 3 attaches to Layer 4 by a marker-frequency contract, and the assembly refuses rather than defaults
+
+**Date:** 23 December 2026
+**Status:** accepted
+**Builds on:** D-12, D-17, D-18, D-20, D-21
+
+**Context.** `ARCHITECTURE_LAYERS.md` named Layer 3's disconnection as the largest piece of
+unfinished work. Building it showed the premise was wrong in two ways, and both are worth
+recording because both were plausible.
+
+First, **"wire Layer 3 in" cannot mean registering an epidemiology plugin.** That is precisely
+what D-12 and D-17 forbid, and the pipeline is Layer 1's. Layer 3 attaches to Layer 4, and
+Layer 4 is not a pipeline stage. `pipeline/registry.py` is therefore untouched, and a
+`StudyConfig` still cannot name an epidemiology source. The grep in
+`test_pipeline_config.py` keeps it that way.
+
+Second, **the missing piece was a shape, not a cable.** `EpidemiologySchema` carries one
+`resistance_fraction` per `(disease, region, year)`. Layer 4 needs `π` per *drug component*,
+and a therapy's components are exposed to different genes — artemisinin to `pfk13`, the
+partner to `pfmdr1` or `pfcrt`. One scalar cannot answer for two genes, so no wiring would
+have joined them.
+
+**Decision.**
+
+1. **`MarkerFrequencySchema`** is Layer 3's output in the shape Layer 4 reads: one row per
+   `(region, year, gene, allele)`, carrying the frequency, an imputed flag, a source, and a
+   **required `denominator` of at least one**. A frequency without the isolates it was
+   measured in is not a measurement, and `minimum_denominator` lets a caller act on that.
+   `EpidemiologySchema` is not replaced; incidence and trend answer a different question.
+2. **`dse.decision.assemble` is the join**, and it lives in Layer 4 because Layer 4 is the
+   only layer permitted to see Layer 3's values with Layer 2's beside them.
+3. **Alleles at one locus are summed, not multiplied.** A parasite carries one `pfk13` allele,
+   so the marker-carrying fraction is the sum over accepted alleles of that gene. This is the
+   assumption that makes the module possible from marker frequencies, it holds only within a
+   gene, and a test pins it against the independent-probability alternative, which is smaller
+   and would understate resistance.
+4. **Across genes the module refuses.** Chloroquine and piperaquine are each exposed to two
+   genes, whose joint distribution marker frequencies do not carry. Assuming linkage
+   equilibrium is the first thing `FAILURE_RESPONSE_CURVE.md` §7.1 identifies as breaking the
+   factorisation. Haplotype frequencies would remove the problem and remain an open question.
+5. **`mutation_kind` decides which allele carries the elevated `φ`, and is read rather than
+   assumed.** Lumefantrine selects *towards* wild-type `pfmdr1` N86, so for that drug the
+   wild-type class is the tolerant one. Counting mutations would have inverted it. A test
+   asserts the data fact as well as the behaviour, so the branch cannot become quietly dead.
+   `allele_selection` is excluded outright, because the knowledge base marks it a frequency
+   shift rather than a failure marker.
+6. **Every failure is an `AssemblyError`, never a default.** A missing allele frequency in
+   particular is refused rather than read as zero: letting a survey gap read as the absence of
+   resistance is the failure mode D-18 built this layer to prevent. A caller whose survey
+   genuinely found none supplies an explicit zero with its denominator. Frequencies summing
+   above one are a data defect and are not clipped.
+
+**What this immediately showed, and what it costs.** Against the real knowledge base,
+artemisinin, mefloquine, sulfadoxine, pyrimethamine and atovaquone assemble; lumefantrine and
+amodiaquine refuse for want of a validated marker, and chloroquine and piperaquine for having
+two genes. **So an artemisinin-based combination cannot be assembled as a pair from curated
+evidence** — the partner's `π` and `φ` must be supplied by hand and labelled. That is WHO's
+position rather than this module's, and it is the sharpest available argument for a decision
+layer that refuses: the common case is the incomplete one. Sulfadoxine–pyrimethamine is the
+one real combination whose components are both single-gene, and it runs end to end.
+
+**What this does not do.** No frequency rows exist in the repository. The shape is defined and
+tested; the rows need the WHO Malaria Threats Map's molecular-marker dataset, whose download
+requires personal details and acceptance of terms — the project owner's steps, not Claude's —
+and whose column layout is unseen, so no parser is written against a guess.
+
+**What would reverse it.** Haplotype frequencies at the resolution Layer 4 decides at would
+make §4's refusal unnecessary and would let `F = Σ_g π_g ∏_c (1 − E_{c,g})` replace the
+factorisation. Foo & Flegg 2024 model haplotypes for that reason; whether their surfaces are
+obtainable has not been checked.
