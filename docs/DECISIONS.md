@@ -435,3 +435,82 @@ so a later report cannot overstate the guarantee.
 decision, not a feature matrix. Crucially it consumes Layer 1's *score* — one scalar per
 compound — and never Layer 1's features, which is what keeps the row-inflation problem from
 reappearing one layer up.
+
+---
+
+## D-18 — Layer 4 withholds rather than letting ignorance read as good news
+
+*23 December 2026.*
+
+**Context.** Layers 1 to 3 each answer a piece of "will this drug work here, now?" and none
+answers it alone. Layer 4 is the join they were built for, and it is the only place in the
+codebase where chemistry and epidemiology meet.
+
+**What Layer 4 receives from Layer 1 is a single score per compound, never a feature
+matrix.** That is the same rule as D-17, applied one layer up, and it is what stops the
+hundredfold row inflation from reappearing: `DecisionInputs.chemistry_score` is a `float`,
+so a 2048-column fingerprint block cannot be passed to it even by accident.
+
+**The distinction this layer exists to protect.** Two states look alike under naive
+arithmetic and are not:
+
+| State | Naive result | What is true |
+|---|---|---|
+| No resistance mechanism is known for this drug | low pressure, cheerful number | **we do not know** |
+| Mechanisms are known and locally rare | low pressure, cheerful number | genuinely encouraging |
+
+The first is ignorance wearing the clothes of good news, and it is the dangerous one: a new
+scaffold nobody has characterised would score like a drug we have checked. So a compound
+with no characterised mechanism gets **no probability at all**, and a reason instead.
+
+**Returning Layer 1's score when context is missing would be worse than refusing.** A
+reader who asked "will it work *here*" would receive an answer to "is it potent
+*anywhere*", with nothing marking the substitution. `probability` and `withheld` are
+mutually exclusive and a caller that reads the first without checking the second gets
+`None`, which is the intended failure mode.
+
+**Withholding conditions, each with its reason in the message:** no mechanism known at all;
+no local resistance figure for any mechanism the drug depends on; more of the drug's
+mechanism weight unexplained than the policy allows; and, under a strict policy, resistance
+figures that are imputed rather than measured.
+
+**`allow`-style thresholds are policy, not constants.** `max_unexplained_exposure` defaults
+to 0.25 and bounds a real assumption: covered mechanisms are renormalised over the weight
+that remains, which silently supposes the missing mechanisms behave like the present ones.
+The default is a starting point to be set from the validation run, not a tuned value.
+
+**An absent figure may not carry a number.** `LocalResistance` with `Provenance.ABSENT`
+must be constructed with `nan`; a `0.0` there would be indistinguishable from a measured
+zero, and those are opposite findings.
+
+### The arithmetic is the weakest part, and it is marked as such
+
+    pressure = sum(exposure weight * local frequency) / sum(weights)   # covered mechanisms
+    P(works) = P(potent) * survival(pressure)
+
+`survival` is named on the policy as a `ResponseCurve` with a single member, `LINEAR`
+(`1 - pressure`). **This shape was reasoned, not read.** It was written before the
+literature on how marker prevalence maps to clinical failure had been checked, which is a
+departure from this project's own standard and is recorded here rather than glossed over. A
+linear curve asserts that a 10% marker frequency causes a tenth of the harm that 100%
+would; partner-drug protection, host immunity and parasite fitness costs could all bend it,
+and WHO's 10% treatment-failure policy threshold hints at a shape rather than a line.
+Multiplying potency by survival separately assumes the two act independently.
+
+`ResponseCurve` exists so that replacing the shape is a configuration change rather than a
+rewrite. A new member is added only with a citation in `docs/FAILURE_RESPONSE_CURVE.md`,
+which a literature review is producing, never because a different curve fits better.
+
+**The structural guarantees above do not depend on the arithmetic.** Withholding,
+provenance propagation and the ignorance-versus-good-news distinction stand whatever shape
+the curve turns out to have, which is why they were built first and tested separately.
+
+### What this is not
+
+No output of this module may be reported as a predicted treatment-failure rate until the
+back-test in `docs/EPIDEMIOLOGY_JOIN.md` has been run: hold out region-years of known
+drugs' recorded failure, hide the drug's identity, and predict from structure and earlier
+context alone. The prior-art search (`docs/PRIOR_ART_GEOSPATIAL.md`) notes why that
+back-test is the only honest validation available — a compound never deployed has, by
+definition, no recorded failure anywhere, so the novel predictions are precisely the ones
+that cannot be scored.

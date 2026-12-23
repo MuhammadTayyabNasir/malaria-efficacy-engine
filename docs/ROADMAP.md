@@ -143,3 +143,49 @@ Phases 4 and 5 are the two that change what a supervisor thinks of the project, 
 are cheap because the machinery exists. Phase 7 is the one that makes it defensible as a
 *health* application. Phases 6, 8 and 9 are where the remaining effort goes if there is
 time; phase 10 is not optional.
+
+---
+
+## Hard constraints discovered on 23 December 2026
+
+Three numbers that bound what the later phases can be, found by work done that day rather
+than assumed. Each is recorded here because it changes a plan, not because it is
+interesting.
+
+**Layer 2's training set is about 118 compounds.** The prior-art search
+(`docs/PRIOR_ART_GEOSPATIAL.md`) identified Luth et al., *Science* 2024, as the best
+available compound-to-resistance-mechanism ground truth: 724 clones selected against **118
+compounds**. That is the real size of the structure-to-mechanism problem, and it is small.
+
+The consequences are immediate and should not be discovered later by a failed run:
+- A high-capacity learned model over 118 examples is not defensible. Similarity to curated
+  reference compounds is the right method here rather than a fallback, which is what
+  `src/dse/mechanism/` is built around.
+- D-15's identifiability floor applies with force. Five clusters are needed before a 95%
+  interval exists at all; 118 compounds grouped by scaffold may not clear it by much, and
+  that must be checked before any Layer 2 number is quoted with an interval rather than
+  after.
+- Layer 2 is the component with no counterpart in the nearest published work, so it is both
+  the project's distinctive part and its most data-starved one. That tension is the honest
+  headline of phase 4.
+
+**The claim is open, but the useful half is occupied.** No published work predicts
+region-and-year failure from chemical structure, so the novelty claim survives in its exact
+form. But Watson et al. 2024 already predict region-and-year treatment failure for the
+drugs actually deployed. The unoccupied part is therefore precisely the part with no
+deployment record to validate against — which makes the back-test in phase 5 (hide the
+drug's identity, predict known drugs' recorded failure from structure and earlier context)
+not merely a good idea but the only honest validation available.
+
+**Layer 4's response curve is unread literature, not a finding.** D-18 records that the
+shape `survival = 1 - pressure` was reasoned rather than taken from a paper. Until
+`docs/FAILURE_RESPONSE_CURVE.md` lands, no phase may quote a Layer 4 output as a predicted
+treatment-failure rate.
+
+### What this does to the completeness estimate
+
+It does not move it much, and it moves it in both directions. Layers 2, 3 and 4 now have
+contracts, tests and enforced boundaries where last week they had prose, which is real
+progress. But the 118-compound ceiling means Layer 2 will never be a large model, and the
+validation path is narrower than the design assumed. The project is better specified and
+more constrained than it was, and both halves of that belong in the write-up.
