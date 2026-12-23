@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Final, cast
 import numpy as np
 import numpy.typing as npt
 
+from dse.contracts.layers import Layer, require_layer
 from dse.features.molecular import compute_descriptors, descriptor_names
 from dse.ingest.clean import standardise_molecule
 
@@ -55,6 +56,17 @@ class FeatureMatrix:
     column_names: tuple[str, ...]
     failed_indices: tuple[int, ...]
     descriptor_replacements: dict[str, int]
+
+    def __post_init__(self) -> None:
+        """Refuse a matrix carrying another layer's columns.
+
+        This is checked here, at construction, rather than where the matrix is used,
+        because the mistake it guards against is appending epidemiological columns to
+        chemistry features and not thinking about it again.  A check further downstream
+        would be a reminder; this is a wall.  See :mod:`dse.contracts.layers` for what it
+        does and does not guarantee.
+        """
+        require_layer(self.column_names, Layer.CHEMISTRY, where="feature matrix")
 
     @property
     def total_descriptor_replacements(self) -> int:

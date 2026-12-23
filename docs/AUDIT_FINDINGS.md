@@ -224,9 +224,20 @@ got wrong:
 - **The run does not stop.** `runner.py` catches `InfeasibleGroupingError`, records the
   message in `SplitData.skipped`, logs a warning and continues. `Pipeline.run()` returns
   normally. Only `Evaluation.rank` raises.
-- **Nothing in `src/` or `scripts/` reads `Evaluation.skipped`.** The honest "infeasible"
-  status in the phase-3 artifact came from the Kaggle script recording it itself. A caller
-  that reads `evaluation.scores` alone sees a protocol silently absent.
+- **A caller that reads `evaluation.scores` alone sees a protocol silently absent.** The
+  honest "infeasible" status in the phase-3 artifact came from the Kaggle script recording
+  it itself.
+
+  > **Correction, 23 December 2026.** This bullet first said *"Nothing in `src/` or
+  > `scripts/` reads `Evaluation.skipped`."* That was wrong, and checking it took one
+  > grep. `runner.py:130` reads it to build `rank`'s error message, and
+  > `kaggle/tuberculosis/tuberculosis-framework.py:175` publishes the whole mapping
+  > beside the scores. The defect is narrower than the sentence claimed, and stating it
+  > too broadly made it sound like nobody had thought about it, which is not true and is
+  > unfair to the code. What is genuinely true is the sentence that remains: a caller who
+  > *iterates* `scores` to build a table omits whatever was skipped, the table comes out
+  > shorter, and nothing in it says why. `rank` surfaces the reason only if you already
+  > suspect a specific protocol and ask for it by name.
 
 A further consequence worth deciding in advance: screen's intervals already rest on 2
 clusters, and with one component they degenerate to **zero width** — every bootstrap draw
@@ -268,6 +279,9 @@ data-flow gate pass. Smoke passes.
    `C(2k-1, k)` resample count) the point estimate is reported and the interval is
    withheld with a stated reason. Screen will therefore return point estimates and no
    intervals, which is the honest form of that result rather than a cosmetic one.
-4. **Make `Evaluation.skipped` readable.** A skipped protocol is currently invisible to any
-   caller that reads only `evaluation.scores`.
+4. ~~Make `Evaluation.skipped` readable.~~ **Done** — D-16. `Evaluation` gained
+   `complete`, `require_complete(allow=...)` and `summary()`. Skipping is still permitted,
+   because an infeasible grouping is often the correct answer, but it now has to be
+   acknowledged in code rather than inferred from an absence. See the correction above for
+   what the original wording of this item got wrong.
 5. The epidemiology layer, the serving layer, and the rest of the review list.

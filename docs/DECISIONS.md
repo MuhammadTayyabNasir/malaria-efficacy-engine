@@ -341,3 +341,97 @@ cross-checks its locally computed floor against the library's at import. Row res
 is exempt: all-singleton clusters fall back to row draws, which has its own documented
 weakness and is not a degenerate cluster bootstrap. `min_clusters=1` opts out, for tests
 of resampling mechanics only.
+
+---
+
+## D-16 — A skipped protocol must be acknowledged in code, not inferred from an absence
+
+*23 December 2026.*
+
+**Context.** Correcting the assay grouping (D-13) makes `InfeasibleGroupingError` the
+expected answer for the screen regime rather than an unlikely one: four assays over 73,237
+multi-assay compounds form a single component, so an assay-disjoint split does not exist.
+The runner already handles this correctly — it records the reason in `Evaluation.skipped`,
+logs a warning and continues, because refusing to split is a finding and not a crash.
+
+**The defect.** `Evaluation.scores` is a plain mapping. A caller that iterates it to build
+a results table omits whatever was skipped: the table simply comes out shorter, with no row
+saying a protocol was attempted and could not be scored. A reader would have to count rows
+against the configuration to notice, and nobody does. `rank()` reports the reason, but only
+if you already suspect a particular protocol and ask for it by name — which is precisely the
+state of knowledge the absent row would have given you.
+
+An earlier statement of this finding in `AUDIT_FINDINGS.md` claimed nothing read
+`Evaluation.skipped` at all. That was wrong — `runner.py` reads it and the tuberculosis
+script publishes it — and the correction is recorded there rather than here, beside the
+sentence that was wrong.
+
+**Decision.** `Evaluation` gains three members:
+
+- `complete` — true when every attempted partition produced scores.
+- `require_complete(*, allow=())` — raises `IncompleteEvaluationError` naming every skipped
+  partition and its reason, unless that partition is listed in `allow`.
+- `summary()` — scores and skips in one object, so a report cannot carry the first without
+  the second.
+
+Skipping stays legal. What changes is that accepting it becomes an explicit act: a
+publisher either calls `require_complete()` and acknowledges each skip by naming it, or
+gets an exception instead of a quietly shorter table.
+
+**Why `allow` takes the whole `(regime, protocol)` pair rather than a protocol name.**
+Feasibility is a property of the data in a regime, not of the protocol. `assay_group` is
+feasible on the curated set and infeasible on the screen set, so allowing it by name alone
+would excuse a skip in a regime nobody had looked at. A test pins this.
+
+**What this does not do.** It does not make the runner stop, and it does not decide what a
+report should say about a skipped protocol — only that it must say something. The phase-3
+Kaggle script already records `status: infeasible` in its own results, so it was never the
+offender here; the gap was in the library path that the tuberculosis script and any future
+caller use.
+
+---
+
+## D-17 — Layer separation is enforced at construction, not by convention
+
+*23 December 2026.*
+
+**Context.** `docs/EPIDEMIOLOGY_JOIN.md` establishes the rule the whole four-layer design
+rests on: *epidemiological context is only informative if the thing being predicted itself
+varies by place and time.* In-vitro activity does not vary by region, so region statistics
+in Layer 1's feature matrix teach a model nothing and cause two measured harms — about a
+hundredfold row inflation that makes every bootstrap interval roughly ten times too narrow,
+and one compound occupying about 110 rows and so landing in train and test at once, which no
+existing splitter would catch because they all work on row positions.
+
+That document also said the architecture "should make it awkward rather than rely on
+remembering not to". It did not, until now: the rule existed only in prose.
+
+**Decision.** `src/dse/contracts/layers.py` gives each layer a column-name namespace —
+`fp_` and `desc_` for chemistry, `mech_` for mechanism, `epi_` for epidemiology — and
+`require_layer` refuses a column named as another layer's. `FeatureMatrix.__post_init__`
+calls it, so the check runs when the matrix is built rather than where it is used. A check
+further downstream would be a reminder; this is a wall.
+
+`namespace_columns` applies a prefix at the point a table becomes features, leaving join
+keys such as `region_code` and `year` alone. Tables keep readable contract names —
+`prevalence_per_1000` is clearer than `epi_prevalence_per_1000` in
+`EpidemiologySchema` — and acquire the namespace only where crossing a boundary would
+matter.
+
+**An unclassified column is allowed through.** Featuriser plugins may name their outputs
+anything, and the integration suite has one that emits `input`. The check refuses columns
+that belong to *another* namespace; it does not police every name. Rejecting unknown names
+would make the registry's own extension point unusable to buy nothing, since an
+epidemiology column that is going to be caught is caught by its prefix.
+
+**The honest limit, recorded as a test rather than only as prose.** Renaming
+`epi_prevalence` to `desc_prevalence` defeats this, and nothing here can tell that apart
+from a real descriptor. That is the intended boundary: the rule exists so the mistake has
+to be made deliberately rather than by assembling a table and not thinking about it. The
+test `test_renaming_around_the_wall_is_not_prevented_and_that_is_documented` pins the limit
+so a later report cannot overstate the guarantee.
+
+**Layer 4 owns no namespace.** It consumes the other layers' outputs and produces a
+decision, not a feature matrix. Crucially it consumes Layer 1's *score* — one scalar per
+compound — and never Layer 1's features, which is what keeps the row-inflation problem from
+reappearing one layer up.

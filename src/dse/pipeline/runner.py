@@ -106,6 +106,10 @@ class ModelScore:
     intervals: dict[str, dict[str, Any]]
 
 
+class IncompleteEvaluationError(RuntimeError):
+    """A partial evaluation was about to be reported as if it were whole."""
+
+
 @dataclass(frozen=True)
 class Evaluation:
     """Scores and fold diagnostics, with ranking restricted to reported protocols."""
@@ -133,6 +137,60 @@ class Evaluation:
         if metric not in scores[0].metrics:
             raise ValueError(f"Unknown ranking metric {metric!r}: {sorted(scores[0].metrics)}")
         return sorted(scores, key=lambda score: score.metrics[metric], reverse=descending)
+
+    @property
+    def complete(self) -> bool:
+        """True when every attempted regime and protocol produced scores."""
+        return not self.skipped
+
+    def require_complete(self, *, allow: Iterable[_Partition] = ()) -> None:
+        """Raise unless every attempted partition scored, naming those that did not.
+
+        ``scores`` is a plain mapping, so a caller that iterates it to build a results
+        table silently omits whatever was skipped: the table simply comes out shorter,
+        with nothing in it to say a protocol was attempted and failed.  A reader would
+        have to count rows against the configuration to notice, and nobody does.
+
+        A publisher should therefore call this before reporting, or pass the partitions
+        it knowingly accepts in ``allow``.  An infeasible grouping is often the correct
+        answer -- a regime whose compounds share too few assays cannot be split by assay,
+        and saying so is a finding -- but it has to be acknowledged in code, not left to
+        be inferred from an absence.
+        """
+        permitted = set(allow)
+        unacknowledged = {key: why for key, why in self.skipped.items() if key not in permitted}
+        if not unacknowledged:
+            return
+        detail = "; ".join(
+            f"{regime or 'all'}/{protocol}: {why}"
+            for (regime, protocol), why in sorted(
+                unacknowledged.items(), key=lambda item: (item[0][0] or "", item[0][1])
+            )
+        )
+        attempted = len(self.scores) + len(self.skipped)
+        raise IncompleteEvaluationError(
+            f"{len(unacknowledged)} of {attempted} attempted partitions produced no scores "
+            f"and were not acknowledged: {detail}"
+        )
+
+    def summary(self) -> dict[str, Any]:
+        """Scores and skips side by side, in one object, for reporting.
+
+        Publishing ``scores`` on its own is what hides a skipped protocol.  This keeps
+        the two together so that a report cannot carry the first without the second.
+        """
+        return {
+            "roles": dict(self.roles),
+            "scored": {
+                f"{regime or 'all'}/{protocol}": [score.model for score in models]
+                for (regime, protocol), models in self.scores.items()
+            },
+            "skipped": {
+                f"{regime or 'all'}/{protocol}": why
+                for (regime, protocol), why in self.skipped.items()
+            },
+            "complete": self.complete,
+        }
 
 
 @dataclass(frozen=True)

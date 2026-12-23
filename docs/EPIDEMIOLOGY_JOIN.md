@@ -97,6 +97,21 @@ region statistics onto 2048 fingerprint bits is precisely the mistake Finding 2
 describes, and the architecture should make it awkward rather than rely on remembering
 not to.
 
+> **Implemented, 23 December 2026 — D-17.** This paragraph was prose until now, which is
+> to say it was exactly the "relying on remembering" it warns against.
+> `src/dse/contracts/layers.py` gives each layer a column-name namespace (`fp_`/`desc_`,
+> `mech_`, `epi_`) and refuses a column named as another layer's;
+> `FeatureMatrix.__post_init__` runs the check, so an epidemiology column cannot enter
+> chemistry features by being appended and forgotten about. `namespace_columns` applies
+> the prefix where a table becomes features, leaving join keys alone.
+>
+> Two limits are recorded rather than glossed over. A column matching no namespace is
+> allowed through, because featuriser plugins name their own outputs. And a deliberate
+> rename — `epi_prevalence` to `desc_prevalence` — defeats the check, which nothing in
+> the code can distinguish from a genuine descriptor. The wall stops the accident, not a
+> determined bypass, and `tests/boundary/test_layer_separation.py` pins that limit as a
+> test so no later report can overstate it.
+
 ## Why this is a contribution rather than a repackaging
 
 The claim is cross-resistance prediction for molecules with no local data: *a compound
