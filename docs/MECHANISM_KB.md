@@ -249,6 +249,81 @@ These gaps are as much a deliverable as the table.
   ChEMBL `CHEMBL307261` (ARTENIMOL, the INN), which is the same record PubChem returns
   for "artenimol" (CID 3000518).
 
+## 6b. External evidence, and a challenge to this layer's premise
+
+Added 2026-12-23 after a parallel prior-art search surfaced these. Both bibliographic
+records were verified against PubMed before being written here; the Cui commentary was
+read in its open-access PMC author manuscript.
+
+### The external validation set for layer 2
+
+**Luth MR, Godinez-Macias KP, Chen D, Okombo J, Thathy V, Cheng X et al. Systematic in
+vitro evolution in *Plasmodium falciparum* reveals key determinants of drug resistance.
+*Science*. 2024;386(6725):eadk9893.** <https://doi.org/10.1126/science.adk9893>
+(PMID 39607932)
+
+724 *P. falciparum* clones, each selected in vitro against one of **118 compounds**,
+yielding 1448 variants across 128 recurrently mutated genes. This is the best available
+compound → resistance-mechanism ground truth, and the obvious **external validation set**
+for anything layer 2 predicts.
+
+It does not replace this file and it does not occupy this project's claim, for two
+reasons. It is keyed on *mutation features*, not on chemical structure, so it cannot
+answer "which mechanism is this untested molecule exposed to". And it carries **no
+geography**, so it cannot be joined to layer 3 at all. What it can do is check layer 2's
+answers against experiment for 118 compounds.
+
+### The 118-compound ceiling, and what it means for the reference compounds
+
+118 compounds is the practical ceiling on any structure-to-mechanism training set drawn
+from this evidence. That is far too few for a high-capacity model, which makes
+**similarity to the reference compounds in this file the right method rather than a
+fallback**. The reference compounds are not a convenience: they *are* the mechanism
+assignment. An untested molecule inherits a mechanism only by resembling one of them, so
+a wrong structure here would silently mis-assign every compound that resembles it.
+
+This is why structure verification is not a one-off. Every SMILES is re-derived to its
+InChIKey on **every load** (`verify_structure`), every reference compound is checked to
+be the salt-stripped parent `dse.ingest.clean` would produce, and
+`tests/boundary/test_mechanism_kb.py` re-asserts it per drug by name so a failure says
+which compound is wrong. The one source disagreement found — atovaquone — is recorded in
+§6 rather than quietly resolved.
+
+### The challenge to the premise, stated accurately
+
+**Cui L. Predicting *Plasmodium* drug resistance through in vitro evolution. *Trends
+Parasitol*. 2025;41(3):170-171.** <https://doi.org/10.1016/j.pt.2025.01.008>
+(PMID 39933988; author manuscript PMC11884984)
+
+This commentary on Luth et al. is worth recording because the project's standard is that
+an inconvenient finding goes in the document. But it must be recorded for what it
+actually says, and it is **weaker as a challenge than it first appears**:
+
+- Its content does treat resistibility as something **established by experiment**. It
+  uses the minimum inoculum of resistance as the measure, and notes that in vitro
+  evolution succeeded for only 24 of 48 compounds in an earlier study — compounds that
+  resist selection being termed "irresistible", likely because they have multiple
+  targets.
+- It does **not** argue that structure-based prediction is impossible or inadequate, and
+  it does not compare experimental against computational approaches at all. Its title's
+  "predicting" refers to what in vitro evolution reveals, not to computation.
+- Its one forward-looking sentence in fact **anticipates** AI-based models showing
+  promise in predicting a compound's resistance potential during development — framed as
+  an expectation, with no model or study cited. The only computational tools it names
+  (AlphaFold, AlphaFill) are for target identification and virtual screening, not
+  resistance prediction.
+
+**So the honest reading is this.** The field's working assumption is that resistibility
+is measured, not predicted, and layer 2 should be judged against that assumption rather
+than against a softer one. But no source obtained here argues that structure-based
+mechanism assignment cannot work; the nearest published commentary expects the opposite,
+without evidence either way. A reader should take this as *an unsettled question with no
+supporting evidence on either side yet*, not as a refutation and not as an endorsement.
+
+The practical consequence stands regardless: with 118 compounds of ground truth, layer 2
+must stay a **similarity-and-inheritance** step with honest uncertainty, not a learned
+structure-to-mechanism model.
+
 ## 7. Using it
 
 ```python
@@ -276,4 +351,7 @@ where RDKit is genuinely absent, knowing that a wrong structure then passes unno
    vocabulary that join would need; it is not the join.
 3. Structural similarity from a candidate molecule to these reference compounds, which
    is the actual mechanism-assignment step. The reference compounds are here for that,
-   and nothing yet consumes them.
+   and nothing yet consumes them. See §6b for why this, rather than a learned
+   structure-to-mechanism model, is the right shape.
+4. Validation of whatever layer 2 predicts against Luth et al. 2024's 118 compounds
+   (§6b). That is the only external ground truth of this kind that exists.
