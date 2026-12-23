@@ -705,3 +705,54 @@ Layer 1's honest role is upstream: it answers "is this molecule likely to be pot
 the parasite in a dish", which is real, benchmarked and useful as a triage filter. It does
 not answer "how often will this drug fail in this district". Wherever a Layer 1 number is
 reported, the framework must say which of those two questions it is answering.
+
+## D-21 — The architecture is stated as four layers of which three join, and the proposal's single-output schema is retired rather than filled in
+
+**Date:** 23 December 2026
+**Status:** accepted
+**Supersedes in part:** the output contract described in the proposal and in `README.md`
+
+**Context.** D-20 required the write-up to say that four layers exist, three of them join,
+and Layer 1 does not reach the answer. Writing that down surfaced a second thing, which is
+why this is a decision and not just a document: the project's declared output shape
+contradicts the finding.
+
+`PredictionResponse` in `contracts/schemas.py` promises one `efficacy_probability` with
+`epidemiological_attributions` sitting beside `chemical_attributions` — that is, a single
+blended number attributed across both kinds of evidence. That is exactly the quantity the
+framework cannot compute, for two independent reasons already recorded here: Layer 1's
+output cannot be converted into a failure probability (D-20), and epidemiological values
+cannot enter Layer 1's feature matrix (D-12, D-17). The schema predates the layer wall.
+
+It is also **not produced by anything**. `grep -rn 'PredictionResponse(' --include=*.py src/`
+returns only its own definition; the only other references are two test modules exercising
+its validators. So nothing breaks by changing it, and nothing is being served by keeping it.
+
+**Decision.**
+
+1. `docs/ARCHITECTURE_LAYERS.md` is the standing architecture statement. It records what each
+   layer takes and returns, which layers join, why Layer 1 cannot, what a number from each
+   layer is allowed to mean, and what is not built — each claim with the command or artifact
+   that checks it.
+2. **`PredictionResponse` is marked as superseded, not filled in.** Any serving layer is to
+   be designed around Layer 4's three outcomes — a probability, a refusal, or a withheld
+   verdict, each carrying its evidence — and around Layer 1's score as a separately labelled
+   triage figure. Building an endpoint that fills the current schema would require inventing
+   the blended number, which is the failure mode this layer exists to prevent.
+3. **The framework claim is stated as checked for Layer 1 and open for the rest.**
+   `tests/boundary/test_pipeline_config.py` proves Layer 1's engine is disease-free; the
+   mechanism knowledge base is a malaria file with a malaria schema, and `decide()` speaks an
+   antimalarial vocabulary. Claiming the property for four layers on a test that covers one
+   would be the overstatement the architecture document exists to remove.
+
+**What changes.** `README.md`'s pipeline diagram and output paragraph, which showed
+epidemiology joining the feature matrix before the split and promised SHAP attributions
+across both families; `docs/FRAMEWORK.md`, which described Layer 1's engine as though it were
+the framework; `contracts/layers.py`, whose docstring said Layer 4 combines epidemiology with
+Layer 1's output; and `docs/FAILURE_RESPONSE_CURVE.md` §6.3, whose item 3 proposed the
+conversion D-20 found ill-posed. No source behaviour changes.
+
+**What would reverse it.** A potency regression that is externally validated against
+genotype-stratified clinical outcomes, not against held-out IC50s. That would reopen D-20
+first; this decision follows it. Note that a perfectly calibrated pIC50 regression would
+still be a laboratory IC50 and would not by itself suffice.

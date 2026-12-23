@@ -383,7 +383,22 @@ class ProductionIndication(BaseModel):
 
 
 class PredictionResponse(BaseModel):
-    """The single public output of the system."""
+    """The proposal's single public output of the system. **Superseded; do not fill in.**
+
+    This shape promises one ``efficacy_probability`` with ``epidemiological_attributions``
+    beside ``chemical_attributions`` -- a single number blended across both kinds of
+    evidence.  The framework cannot compute that number, for two independent reasons:
+    epidemiological values cannot enter Layer 1's feature matrix
+    (:mod:`dse.contracts.layers`), and Layer 1's output cannot be converted into a failure
+    probability (``docs/EC50_CALIBRATION.md``).  The schema predates both findings.
+
+    Nothing in :mod:`dse` constructs it.  It is kept because its validators are exercised by
+    the contract tests and because retiring it in place is more informative than deleting it,
+    but a serving layer must be designed around Layer 4's three outcomes -- a probability, a
+    refusal, or a withheld verdict, each carrying its evidence -- with Layer 1's score
+    reported separately and labelled as the in-vitro triage figure it is.  See decision D-21
+    and ``docs/ARCHITECTURE_LAYERS.md``.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

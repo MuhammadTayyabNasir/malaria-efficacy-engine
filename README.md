@@ -20,20 +20,44 @@ This repository implements that as a pipeline with typed contracts at every stag
 boundary, so the data-flow graph is checkable and every claim is traceable to a
 measurement.
 
+**The join does not happen where the proposal assumed it would.** Epidemiological context
+is only informative if the thing being predicted varies by place and time, and in-vitro
+activity does not. So the two kinds of evidence are joined in a **decision layer**, over the
+resistance mechanisms a therapy is exposed to — not in a feature matrix beside fingerprint
+bits, where joining them was measured to narrow every bootstrap interval about tenfold and
+to put the same compound in train and test at once.
+
 ```
-ChEMBL ──┐
-PubChem ─┼─► ingest ─► clean ─► featurise ─┐
-Tox21 ───┘   (audited)  (RDKit)            ├─► join ─► scaffold split ─► model zoo ─► evaluate ─► export
-                                           │                                  │
-WHO GHO ─► epidemiology ───────────────────┘                          statistical
-           (incidence, trend, resistance)                              comparison
+  chemistry      ChEMBL ─► ingest ─► clean ─► featurise ─► split ─► model ─► evaluate
+  (layer 1)      (audited)           (RDKit)                        │
+                                                                    │ one score per compound,
+                                                                    ╎ reported — not multiplied in
+  mechanism      resistance-marker knowledge base ──────┐           ╎
+  (layer 2)      (17 drugs, 18 sources, cited)          │           ╎
+                                                        ├──────────►▼
+  epidemiology   WHO GHO  (incidence, trend, markers) ──┘        decision  ─►  P(works)
+  (layer 3)      NASA POWER (mosquito-pressure covariates)       (layer 4)     | refusal
+                                                                               | withheld
 ```
 
 **Input:** one SMILES string + a disease key + a region code.
-**Output:** efficacy probability, safety probability, calibrated uncertainty, an
-applicability-domain verdict, a SHAP attribution split into chemical and
-epidemiological families, and a rule-based production indication — all under
-`PredictionResponse` in [`src/dse/contracts/schemas.py`](src/dse/contracts/schemas.py).
+
+**Output:** this depends on which question is being asked, and the framework is required to
+say which one.
+
+- **Layer 1** returns the probability that the compound is potent against the parasite
+  *in vitro* — benchmarked under four split protocols, useful as a triage filter, and not
+  novel on its own.
+- **Layer 4** returns the probability that a named therapy works in one region in one year,
+  **or** a refusal, **or** a withheld verdict — each carrying the evidence it rests on. This
+  is the contribution, and it rests on Layers 2 and 3.
+
+No single number answers both. `PredictionResponse` in
+[`src/dse/contracts/schemas.py`](src/dse/contracts/schemas.py) is the proposal's original
+one-number output shape; it is declared and tested, **nothing constructs it**, and its shape
+needs redesigning around those three outcomes rather than filling in.
+[`docs/ARCHITECTURE_LAYERS.md`](docs/ARCHITECTURE_LAYERS.md) states what each layer may and
+may not claim, and why Layer 1's output cannot be converted into a failure probability.
 
 ---
 
@@ -146,11 +170,13 @@ docs/                 SCM plan, test strategy, quality report
 
 ## Documentation
 
-Start here. These three carry the project's standing state, and are updated as work
+Start here. These four carry the project's standing state, and are updated as work
 happens rather than written up afterwards:
 
-- [`docs/FRAMEWORK.md`](docs/FRAMEWORK.md) — how the engine is built, and the four steps
-  to add a second disease
+- [`docs/ARCHITECTURE_LAYERS.md`](docs/ARCHITECTURE_LAYERS.md) — the four layers, which
+  three of them join, what each number is allowed to mean, and what is not built
+- [`docs/FRAMEWORK.md`](docs/FRAMEWORK.md) — how Layer 1's engine is built, and the four
+  steps to add a second disease
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — every decision that would be expensive to
   reverse, why it was made, and what evidence would change it
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — what is left, phase by phase, with an honest

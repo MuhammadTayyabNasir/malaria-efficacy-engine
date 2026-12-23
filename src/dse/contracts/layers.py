@@ -7,7 +7,8 @@ The framework answers "will this drug work here, now?" in four layers:
 2. **Mechanism** -- molecule to the resistance mechanism it is exposed to.
 3. **Epidemiology** -- ``(region, year)`` to incidence, trend and resistance-marker
    frequency.
-4. **Decision** -- combine the three into an answer for one region and one year.
+4. **Decision** -- combine Layers 2 and 3 into an answer for one region and one year.
+   Layer 1's score is reported alongside that answer, not multiplied into it.
 
 ``docs/EPIDEMIOLOGY_JOIN.md`` records the rule that holds the design up:
 
@@ -24,8 +25,15 @@ independent information, which makes every bootstrap interval roughly ten times 
 narrow; and because every splitter in :mod:`dse.splits` works on row positions, one
 compound would occupy about 110 rows and land in both train and test at once.
 
-Epidemiological values therefore enter only at **Layer 4**, where what they are combined
-with is Layer 1's *output* -- one score per compound -- and not Layer 1's features.
+Epidemiological values therefore enter only at **Layer 4**, and never Layer 1's features.
+
+What they are combined with there is **Layer 2's resistance-mechanism table**, not Layer
+1's output.  Layer 1's score is carried into :mod:`dse.decision` for provenance and takes
+no part in the arithmetic, because the conversion from an in-vitro potency to a failure
+probability is ill-posed rather than merely unbuilt -- ``docs/EC50_CALIBRATION.md`` has the
+argument and ``docs/ARCHITECTURE_LAYERS.md`` the consequence.  Four layers exist, three of
+them join, and Layer 1 answers a different question: whether a molecule is likely to be
+potent against the parasite in a dish.
 
 What this module actually guarantees, and what it does not
 ----------------------------------------------------------

@@ -548,6 +548,23 @@ Three things, and only the first is structural:
    probability; that is `φ_c^wt`. Multiplying a probability-of-being-potent against a
    probability-of-local-survival is a category error that the equation above removes.
 
+   > **Correction, 23 December 2026 — the first half of item 3 happened, the second half
+   > cannot.** `chemistry_score` did stop multiplying the final answer, and the category
+   > error is gone. But the proposed replacement — feeding Layer 1's output into `φ_c^wt` —
+   > is **ill-posed, not merely unbuilt**, and this document was wrong to state its premise
+   > as a chain of facts. Three links break. Layer 1 does not predict a potency: it emits a
+   > binary label at a pChEMBL threshold of 6.0. The model's `EC50` is not a concentration:
+   > the authors set `C₀ = 1.0` for every drug whatever its dose, so there is no scale for a
+   > laboratory IC50 to land on, and normalising by `C_max` spreads the values 164-fold
+   > where the fitted values span 1.67-fold. And substituting real potencies returns
+   > `φ = 0.0009–0.0035` for every drug — better than 99.6% effective everywhere.
+   >
+   > The verdict was reproduced here from the published parameter table alone, to 1.37
+   > percentage points mean error with nothing tuned, before being adopted.
+   > `docs/EC50_CALIBRATION.md` carries the argument; `docs/ARCHITECTURE_LAYERS.md` carries
+   > what the framework is permitted to claim as a result. `φ` therefore stays clinical or
+   > labelled, and `chemistry_score` stays provenance.
+
 **The withholding contract is strengthened, not weakened.** If no validated marker is
 known for component *c*, `f_c` is undefined and `q_c` cannot be computed. The tempting
 move — set `q_c = φ_c^wt`, i.e. assume no local resistance — is precisely the failure mode

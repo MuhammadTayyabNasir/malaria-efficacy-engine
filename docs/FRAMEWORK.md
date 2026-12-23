@@ -3,6 +3,14 @@
 *Written 18 December 2026, after the supervisor asked for a framework rather than a
 malaria predictor. This describes what exists in `src/dse/`, not what is planned.*
 
+> **Scope, clarified 23 December 2026.** This document describes the **chemistry pipeline**
+> — Layer 1 — and the plugin machinery around it. That is where the framework property is
+> machine-checked, and it is not the whole framework: Layers 2, 3 and 4 are not
+> plugin-shaped in the same way, and the framework's actual answer comes out of Layer 4,
+> not out of this pipeline. All ten plugins registered below are Layer 1 plugins.
+> [`ARCHITECTURE_LAYERS.md`](ARCHITECTURE_LAYERS.md) describes the four layers, says which
+> three of them join, and states what each layer's output is allowed to mean.
+
 ## The idea in one paragraph
 
 A **study** is a question of the form *"for organism X, using data source Y, which
@@ -127,3 +135,8 @@ plugin interface until it fits.
 `src/dse/explain/` is an **empty stub**. There is no applicability domain, no
 per-prediction uncertainty, and no interface. These are not oversights; they are the
 next phases, and `docs/ROADMAP.md` says when and why.
+
+Nor is Layer 3 reachable from here. `ingest/who_gho.py` and `ingest/environment.py` are
+built and tested but registered with nothing, so no `StudyConfig` can name them — a grep
+for either module under `src/dse/pipeline/` returns nothing. That is the largest piece of
+unfinished work in the project, and `ARCHITECTURE_LAYERS.md` §5 lists it with the rest.
