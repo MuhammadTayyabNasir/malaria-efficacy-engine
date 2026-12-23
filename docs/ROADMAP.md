@@ -217,6 +217,22 @@ worthwhile on its own terms (Layer 1 currently predicts only a yes/no at 1 µM) 
 explicitly *not* a route around this verdict: a perfectly calibrated pIC50 regression would
 still be a laboratory IC50.
 
+**Done, 23 December 2026 — [`ARCHITECTURE_LAYERS.md`](ARCHITECTURE_LAYERS.md) and D-21.** The
+write-up required above exists: four layers, three of them joining, Layer 1 answering the
+upstream question and reported separately, with each claim carrying the command that checks
+it. Writing it turned up one thing that was not in the brief, and it is recorded as a
+decision rather than a note: `PredictionResponse` promises the single blended number the
+framework has now twice established it cannot compute, so it is marked superseded instead of
+being filled in by a serving layer. `README.md`, `FRAMEWORK.md`, `contracts/layers.py` and
+§6.3 of `FAILURE_RESPONSE_CURVE.md` each said otherwise and were corrected in place.
+
+**The next item in this phase is therefore Layer 3's wiring, not the regression.** Both
+ingesters are built, tested and registered with nothing, and `environment.py` is additionally
+blocked on a region-code-to-geography mapping that does not exist here — the verified route
+being the Malaria Atlas Project's open admin-0 WFS. Until that is done the framework's
+contribution runs on a knowledge base and hand-supplied frequencies, which is honest but is
+not the system the proposal describes.
+
 Still binding: no phase may quote a Layer 4 output as a predicted treatment-failure rate
 until the identity-hidden back-test has been run, and every number it does produce must
 carry the two limits in D-18 — that for artemisinin markers in Africa the marker-to-failure
