@@ -655,3 +655,53 @@ asserts that nothing constructs `PhiSource.PREDICTED`. It passes today. It is th
 the day the calibration lands, the test fails and forces the write-up's claim that the
 chemistry layer is disconnected to be revised in the same change, rather than quietly
 surviving the thing that made it untrue.
+
+---
+
+## D-20 — Layer 1 does not reach the answer, and that is a finding, not a gap
+
+**23 December 2026.** D-18's correction left an open item: build the `EC50`-to-`φ`
+calibration, or state in the write-up that Layer 1 is benchmarked but disconnected. The
+literature was read. **The second branch is the one taken, and the reason is stronger than
+"not yet done": the conversion is ill-posed.**
+
+`docs/EC50_CALIBRATION.md` has the full case. Three findings, each independently sufficient:
+
+1. **The model's `EC50` is not a concentration.** Nguyen et al.'s own text sets `C_0 = 1.0`
+   for a patient of average absorption, identically for all seven drugs whatever their
+   doses, and their simulator hard-codes it. There is no milligram and no nanomolar anywhere
+   in the dosing model, so a laboratory IC50 has no scale on which to enter. Normalising by
+   each drug's own `C_max` — the only operation that reaches the model's scale — leaves a
+   discrepancy spanning **164-fold** across four drugs whose fitted values span **1.67-fold**,
+   in close to reversed rank order. No shared correction can reconcile that. Substituted into
+   the model, those values return `φ` of **0.001 to 0.004 for every drug**, including
+   genotypes that fail 54–81% of the time.
+2. **Layer 1 does not predict an `EC50` in the first place.** `activity_label` is
+   `isin=[0, 1]` at a pChEMBL threshold of 6.0, scored by ROC AUC. There is no potency
+   regression in this repository. The conversion, had it existed, would have had nothing to
+   consume.
+3. **`φ` is too sensitive to `EC50` to tolerate a prediction.** With a Hill slope of 15–25,
+   a 25% error in `EC50` moves artemisinin's `φ` by 20 points.
+
+The relative fallback — using Layer 1 for fold-shifts while the absolute anchor stays
+clinical — fails on data rather than units: `pfkelch13` C580Y shifts the artemisinin IC50 by
+**1.00 (95% CI 0.62–1.61)** while shifting ring-stage survival 19.6-fold, and the table needs
+1.6×. Artemisinin resistance is not an IC50 phenotype, which is why the ring-stage survival
+assay exists at all.
+
+**Verified before adopting.** A reimplementation written here from the parameter table alone
+reproduces the published `φ` values to 1.37 pp mean error with nothing tuned, and returns
+0.0009–0.0035 on the substituted values. The claim about Layer 1 was checked against this
+repository's own schema rather than against a report of it.
+
+**What changes.** Nothing in the code: `chemistry_score` already takes no part in the
+arithmetic and a test already asserts so. What changes is the description. That test now
+pins a finding rather than a pending state, and `PhiSource.PREDICTED` is documented as
+something only an external model can supply. The write-up must say that **four layers exist,
+three of them join, and Layer 1 does not reach the answer** — and must stop calling this a
+gap awaiting a calculation.
+
+Layer 1's honest role is upstream: it answers "is this molecule likely to be potent against
+the parasite in a dish", which is real, benchmarked and useful as a triage filter. It does
+not answer "how often will this drug fail in this district". Wherever a Layer 1 number is
+reported, the framework must say which of those two questions it is answering.

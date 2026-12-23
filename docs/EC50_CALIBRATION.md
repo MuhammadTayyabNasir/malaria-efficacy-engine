@@ -80,6 +80,35 @@ unbuildable as an absolute conversion.
 
 ---
 
+> **Independently verified, 23 December 2026.** The two claims this verdict rests on were
+> re-derived without reference to the implementation above. A reimplementation written only
+> from the parameter table in §4 — half-lives, `p_max`, Hill slopes, the three-day dosing
+> path, the naive-host immune decline of −0.02566 log10/day, the `-4.699` floor and the
+> day-28 detectable threshold of 1.000 — reproduces the published failure probabilities with
+> **nothing tuned**: artemisinin 0.311 → 0.297 and 0.759 → 0.754, lumefantrine 0.281 → 0.281,
+> piperaquine 0.101 → 0.094 and 0.787 → 0.800, over 400,000 simulated courses each. Mean
+> absolute error 1.37 pp, worst case 4.25 pp on lumefantrine `TYY--`, which is larger than
+> §5's 0.6 pp and is attributable to this check guessing at the day 1–3 accumulation and
+> holding immunity at the naive value rather than matching the source exactly. The agreement
+> is close enough to confirm the claim that licenses the rest: **`EC50` is the only free
+> parameter, so substituting it is a fair test.**
+>
+> Substituting the `C_max`-normalised in-vitro values of §6.1 into that same reimplementation
+> returns `φ` of **0.0035, 0.0009, 0.0010 and 0.0022** for artemisinin, lumefantrine,
+> mefloquine and piperaquine — matching §6.2's 0.001 to 0.004 and confirming the substitution
+> collapse independently. Every drug would read as better than 99.6% effective everywhere.
+>
+> §8.1's claim about Layer 1 was checked directly against this repository rather than against
+> a report of it: `src/dse/contracts/schemas.py` declares `activity_label` as
+> `Series[int] = pa.Field(isin=[0, 1])` with `DEFAULT_ACTIVITY_THRESHOLD = 6.0`, and the
+> evaluation contract scores `roc_auc`. There is no potency regression. **Layer 1 emits a
+> probability of crossing a 1 µM threshold, not a potency**, which settles the matter before
+> any pharmacology is reached.
+>
+> Not verified here: everything resting on sources that had to be read externally — the
+> `C_max` values, Zaloumis et al.'s matrix-specific protein binding, and the measured
+> fold-shifts in §7.2. Those stand on the citations given, not on a local check.
+
 ## 1. Sources
 
 Bucket: **A** = read in full and load-bearing for the verdict · **B** = read in full or in

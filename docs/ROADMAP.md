@@ -194,6 +194,29 @@ while being a category error. So a new phase-4 item, ahead of anything else in t
 > testable of the six falsification conditions in `FAILURE_RESPONSE_CURVE.md` section 7,
 > since Layer 1 is the layer that already has numbers.
 
+**Resolved the same day, in the negative — see [`EC50_CALIBRATION.md`](EC50_CALIBRATION.md).**
+The calibration cannot be built, and the reason is not difficulty. The `EC50` in the
+published model is **dimensionless**: every drug is dosed at `C_0 = 1.0` whatever its
+milligrams, so there is no concentration scale for a laboratory IC50 to enter on. Normalising
+the in-vitro values by each drug's own `C_max` — the only operation that reaches the model's
+scale at all — leaves a discrepancy spanning **164-fold** across four drugs whose fitted
+values span **1.67-fold**, in close to reversed rank order, so no shared correction can
+reconcile them. Fed through the model those values return `φ` of 0.001 to 0.004 for every
+drug, including genotypes that fail 54–81% of the time in the field.
+
+Two further obstacles are each independently sufficient: **Layer 1 is a binary classifier**,
+so there is no predicted `EC50` for a conversion to consume even in principle; and with a Hill
+slope of 15–25 a 25% error in `EC50` moves artemisinin's `φ` by 20 points, which no predictor
+of ours could survive. The relative fallback fails too, on data rather than units: `pfkelch13`
+C580Y shifts the artemisinin IC50 by 1.00 × (95% CI 0.62–1.61) while the table needs 1.6×.
+
+So the second branch of the item above is the one taken. The write-up must say that **Layer 1
+is benchmarked but does not reach the answer**, and must stop describing this as a gap
+awaiting a calculation. The replacement phase-4 item is a potency regression, which is
+worthwhile on its own terms (Layer 1 currently predicts only a yes/no at 1 µM) but is
+explicitly *not* a route around this verdict: a perfectly calibrated pIC50 regression would
+still be a laboratory IC50.
+
 Still binding: no phase may quote a Layer 4 output as a predicted treatment-failure rate
 until the identity-hidden back-test has been run, and every number it does produce must
 carry the two limits in D-18 — that for artemisinin markers in Africa the marker-to-failure

@@ -659,14 +659,20 @@ def test_a_withheld_decision_still_reports_where_its_phi_would_have_come_from() 
     assert not decision.rests_on_predicted_phi
 
 
-def test_nothing_in_the_framework_yet_produces_a_predicted_phi() -> None:
-    """Pins the gap this layer is waiting on, so a report cannot overstate the join.
+def test_no_predicted_phi_is_produced_because_the_conversion_is_ill_posed() -> None:
+    """Pins a finding, not a pending state: layer 1 does not reach this layer.
 
-    Layer 1 predicts potency, potency is an ``EC50``, and an ``EC50`` is meant to determine
-    ``phi``.  That conversion is not built, so every ``phi`` reaching layer 4 today is
-    supplied from outside.  If this test ever fails because a caller inside ``src``
-    constructs ``PhiSource.PREDICTED``, the calibration has arrived and the write-up's
-    claim that the chemistry layer is disconnected must be revised in the same change.
+    ``docs/EC50_CALIBRATION.md`` establishes that potency cannot be converted into ``phi``
+    at all.  The published model's ``EC50`` is dimensionless -- every drug is dosed at
+    ``C_0 = 1.0`` -- so a laboratory IC50 has no scale to enter on; normalising by each
+    drug's own ``C_max`` leaves a 164-fold spread of discrepancy across drugs whose fitted
+    values span 1.67-fold, and those values return ``phi`` of 0.001 to 0.004 for drugs that
+    fail most of the time in the field.  Layer 1 is in any case a binary classifier, so
+    there is no predicted ``EC50`` for a conversion to consume.
+
+    So this is not a test waiting to be made obsolete.  If it fails, something in ``src``
+    has begun producing a predicted ``phi``, and whatever that is needs the evidence in
+    that document answered before it is believed.
     """
     source_root = pathlib.Path(dse.__file__).parent
     producers = sorted(

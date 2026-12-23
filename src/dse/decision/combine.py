@@ -139,10 +139,12 @@ class PhiSource(StrEnum):
     PREDICTED = "predicted"
     """Derived from a potency prediction through a pharmacokinetic/pharmacodynamic model.
 
-    Nothing in this repository produces such a value yet: the conversion from layer 1's
-    ``EC50`` to ``phi`` is not built, and ``docs/FAILURE_RESPONSE_CURVE.md`` section 7
-    item 6 records that the whole join is decorative until it is.  The member exists so
-    that the day one does exist, every consumer can already see which it is holding.
+    Nothing in this repository produces such a value, and on present evidence nothing will:
+    ``docs/EC50_CALIBRATION.md`` finds the conversion from layer 1's potency to ``phi``
+    ill-posed rather than merely unbuilt, because the published model's ``EC50`` is
+    dimensionless and its slope makes ``phi`` far too sensitive to tolerate a predicted
+    value.  The member is kept because a ``phi`` may still reach this layer from someone
+    else's model, and such a value must be labelled when it does.
     """
 
     ASSUMED = "assumed"
