@@ -5,10 +5,10 @@ from dse.decision.combine import (
     DecisionInputs,
     DecisionPolicy,
     EvidenceBasis,
-    LocalResistance,
-    MechanismExposure,
+    GenotypeClass,
     Provenance,
     ResponseCurve,
+    TherapyComponent,
     decide,
 )
 
@@ -17,9 +17,9 @@ __all__ = [
     "DecisionInputs",
     "DecisionPolicy",
     "EvidenceBasis",
-    "LocalResistance",
-    "MechanismExposure",
+    "GenotypeClass",
     "Provenance",
     "ResponseCurve",
+    "TherapyComponent",
     "decide",
 ]

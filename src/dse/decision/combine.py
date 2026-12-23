@@ -3,65 +3,94 @@
 The question the framework exists to answer is *"will this drug work here, now?"*.
 Layers 1 to 3 each answer a piece of it and none answers it alone:
 
-* **Layer 1** says how likely the molecule is to be potent against the parasite in a
-  dish.  That number does not change by region -- which is exactly why it is not the
-  answer, and why :mod:`dse.contracts.layers` keeps regional data out of its features.
-* **Layer 2** says which resistance mechanism the molecule depends on, as weights over
-  named mechanisms, with the strength of evidence for each.
-* **Layer 3** says how common each resistance marker is in a given region and year, and
-  whether that figure was measured or imputed.
+* **Layer 1** says how likely the molecule is to be potent against the parasite in a dish.
+  That number does not change by region -- which is why it is not the answer, and why
+  :mod:`dse.contracts.layers` keeps regional data out of its features.
+* **Layer 2** says which resistance mechanism the molecule depends on, and how much its
+  potency shifts against parasites carrying that mechanism's marker.
+* **Layer 3** says how common each genotype is in a given region and year, and whether that
+  figure was measured or imputed.
 
-This module performs the join those three were built for, and it is the only place in
-the codebase where chemistry and epidemiology meet.  What it receives from Layer 1 is a
-**single score per compound**, never a feature matrix: that is what stops the
-hundredfold row inflation described in ``docs/EPIDEMIOLOGY_JOIN.md`` from reappearing one
-layer up.
+This module performs the join those three were built for.  What it receives from Layer 1 is
+never a feature matrix: that is what stops the hundredfold row inflation described in
+``docs/EPIDEMIOLOGY_JOIN.md`` from reappearing one layer up.
 
-The combination rule, and its standing
---------------------------------------
-In words: a drug works here if it is potent against the parasite *and* the parasites here
-do not already carry the resistance that defeats how it works.
+The rule
+--------
+For a therapy with components *c* (one for a monotherapy, two for an ACT), each component
+having genotype classes *k* with local frequency ``pi`` and monotherapy failure probability
+``phi``:
 
 .. code-block:: text
 
-    pressure    = sum over covered mechanisms of (exposure weight * local frequency)
-                  / sum of those weights
-    P(works)    = P(potent) * (1 - pressure)
+    q_c = sum over k of (pi_ck * phi_ck)      # this component's expected failure
+    F   = product over c of q_c              # the therapy fails only if every part does
+    P(works) = 1 - F
 
-**The shape of this rule was reasoned, not read.**  It is the simplest form that
-respects the layer boundary and propagates provenance, and it was written before the
-literature on how marker prevalence maps to clinical failure had been checked.  Two
-separate things about it are therefore open:
+Failures **multiply across components** and frequencies **mix linearly within** one.  That
+is not a guess: it is the arithmetic implied by the field's shared parameterisation, and
+``docs/FAILURE_RESPONSE_CURVE.md`` records how it was recovered -- from the 64-genotype
+day-28 PCR-corrected efficacy table of Nguyen et al. (S2 Text to PLOS Glob Public Health
+2023), which underlies all three independent individual-based models in the Lancet Microbe
+2022 consensus study and the Nature Communications 2026 Uganda paper.  Reproducing that
+table from this form agrees to about one percentage point.  Multiplying *efficacies*
+instead of failures is wrong by roughly 52 points.
 
-* *Is survival linear in pressure?*  ``1 - pressure`` says a 10% marker frequency causes
-  a tenth of the harm that 100% would.  Partner-drug protection, host immunity and
-  parasite fitness costs could all bend that curve, and WHO's 10% treatment-failure
-  policy threshold hints at a shape rather than a line.  :class:`ResponseCurve` names the
-  choice so that replacing it is a configuration change rather than a rewrite, and
-  ``docs/FAILURE_RESPONSE_CURVE.md`` will record what the literature actually supports.
-* *Do potency and resistance act independently?*  Multiplying them assumes so.  That is a
-  modelling assumption, not a finding.
+This replaces an earlier form of mine
+--------------------------------------
+``P(works) = P(potent) * (1 - pressure)`` was reasoned from first principles before the
+literature had been read, and it was wrong in three separate ways.  All three are recorded
+in D-18 rather than quietly dropped, because each is a distinct lesson:
 
-Until the back-test against recorded treatment failure described in
-``docs/EPIDEMIOLOGY_JOIN.md`` has been run, no output of this module may be reported as a
-predicted treatment-failure rate.  The structural guarantees below -- withholding,
-provenance, the distinction between ignorance and good news -- do not depend on the
-arithmetic and stand on their own.
+1. **It assumed a resistant parasite always defeats the drug.**  It does not.  With every
+   tracked marker at 100%, artemether-lumefantrine still fails only 43% of the time,
+   artesunate-amodiaquine 26.5%, dihydroartemisinin-piperaquine 58.5%.  ``1 - pressure`` is
+   the special case ``phi_wt = 0, phi_res = 1``, and neither endpoint is supported.
+2. **It collapsed the drug components into one number.**  A renormalised weighted sum over
+   mechanisms destroys the artemisinin-times-partner-drug interaction, which is the single
+   most consequential thing about ACT resistance.  Under the form above the interaction
+   appears on its own: adding ``pfkelch13`` 580Y costs about 4 points on a
+   piperaquine-sensitive background and about 35 on a resistant one, matching the
+   empirical contrast.  An additive pressure term cannot produce that at all.
+3. **It multiplied a probability of potency by a probability of survival**, which is a
+   category error.  Layer 1 predicts potency, potency implies an ``EC50``, and an ``EC50``
+   implies a monotherapy failure probability -- that last quantity is ``phi_wt``.  The
+   conversion is a calibration step this project has **not built**, so ``phi`` must
+   currently be supplied from outside and ``chemistry_score`` is carried for provenance
+   only.  See :class:`DecisionInputs`.
+
+On the worked example in ``docs/FAILURE_RESPONSE_CURVE.md`` the old form returns 58.2%
+failure where this one returns 11.6%.  :func:`decide` can still evaluate the old form, as
+:attr:`ResponseCurve.LINEAR_SURVIVAL`, so that the gap is reproducible here and not only in
+prose.
 
 Two states that look alike and are not
 --------------------------------------
-The distinction this module exists to protect is between:
-
-* **"no mechanism is known to defeat this drug"** -- a new scaffold nobody has
+* **"no validated marker is known for this component"** -- a molecule nobody has
   characterised.  We do not know whether it will work here.
-* **"the mechanisms are known and locally rare"** -- genuinely encouraging.
+* **"the markers are known and locally rare"** -- genuinely encouraging.
 
-Naive arithmetic collapses both to a low pressure and a cheerful number, and the first is
-the dangerous one: it is ignorance wearing the clothes of good news.  Here the first
-**withholds an answer** and says why, in the same spirit as D-15's withheld confidence
-interval.  Returning Layer 1's score on its own would be worse than refusing, because a
-reader asked "will it work *here*" would receive an answer to "is it potent *anywhere*"
-and nothing would mark the substitution.
+Naive arithmetic collapses both to a low failure probability and a cheerful number, and the
+first is the dangerous one: it is ignorance wearing the clothes of good news.  Here the
+first **withholds an answer** and says why, in the same spirit as D-15's withheld confidence
+interval.  The equation makes that refusal structural rather than a policy flag, because
+there is no value of ``pi`` that means "unknown".  Returning Layer 1's score on its own
+would be worse than refusing: a reader who asked "will it work *here*" would receive an
+answer to "is it potent *anywhere*", with nothing marking the substitution.
+
+What this is not
+----------------
+No single functional form is established in the literature -- no paper writes
+``P(failure) = g(marker prevalence)`` and fits ``g``.  This is the arithmetic the field's
+shared parameterisation implies, made explicit.  It is used because it is least likely to
+mislead: it cannot return certainty of failure, it cannot return certainty of success while
+``phi_wt > 0``, and every term in it is separately measurable and so separately
+falsifiable.  ``docs/FAILURE_RESPONSE_CURVE.md`` section 7 lists six things that would make
+it wrong, and section 8.1 records the most serious: for artemisinin markers in Africa the
+link from marker to *treatment failure* -- as opposed to parasite clearance rate -- is not
+established.  That is the project's flagship mechanism, and no output of this module may be
+reported as a predicted treatment-failure rate until the back-test in
+``docs/EPIDEMIOLOGY_JOIN.md`` has been run.
 """
 
 from __future__ import annotations
@@ -76,35 +105,32 @@ __all__ = [
     "DecisionInputs",
     "DecisionPolicy",
     "EvidenceBasis",
-    "LocalResistance",
-    "MechanismExposure",
+    "GenotypeClass",
     "Provenance",
     "ResponseCurve",
+    "TherapyComponent",
     "decide",
 ]
 
 
 class Provenance(StrEnum):
-    """Where a local resistance figure came from."""
+    """Where a local genotype frequency came from."""
 
     MEASURED = "measured"
     """Reported for this region and year by a study."""
 
     IMPUTED = "imputed"
-    """Filled from a neighbouring year, a parent region or a model."""
-
-    ABSENT = "absent"
-    """Not available at all.  Distinct from a measured frequency of zero."""
+    """Filled from a neighbouring year, a parent region or a model surface."""
 
 
 class EvidenceBasis(StrEnum):
-    """How strongly the literature ties a mechanism to a drug, in WHO's own vocabulary."""
+    """How strongly the literature ties a marker to a drug, in WHO's own vocabulary."""
 
     VALIDATED = "validated"
     ASSOCIATED = "associated"
     CANDIDATE = "candidate"
     UNKNOWN = "unknown"
-    """No mechanism has been characterised for this drug.  Not the same as no exposure."""
+    """No marker has been characterised for this component.  Not the same as no resistance."""
 
 
 _BASIS_ORDER: dict[EvidenceBasis, int] = {
@@ -117,113 +143,143 @@ _BASIS_ORDER: dict[EvidenceBasis, int] = {
 
 
 class ResponseCurve(StrEnum):
-    """How local resistance pressure translates into loss of efficacy.
+    """How local resistance translates into loss of efficacy."""
 
-    Named rather than hard-coded because the shape is an open question, not a detail: see
-    this module's docstring.  A new member is added only with a citation in
-    ``docs/FAILURE_RESPONSE_CURVE.md``, never because a different curve fits better.
+    GENOTYPE_MIXTURE = "genotype_mixture"
+    """``F = product_c sum_k pi_ck phi_ck``.  The form recovered from the literature."""
+
+    LINEAR_SURVIVAL = "linear_survival"
+    """``P(works) = 1 - mean resistant-class frequency``.
+
+    Retained only so that the two forms can be compared on identical inputs.  It is the
+    special case ``phi_wt = 0, phi_res = 1`` of the member above, it ignores ``phi``
+    entirely, and ``docs/FAILURE_RESPONSE_CURVE.md`` finds both of its endpoints
+    unsupported.  Do not use it for a reported number.
     """
-
-    LINEAR = "linear"
-    """``survival = 1 - pressure``.  Provisional, and the only member until the
-    literature review lands.  Chosen as the default because it is the form whose
-    assumption is easiest for a reader to see and argue with."""
-
-
-def _survival(pressure: float, curve: ResponseCurve) -> float:
-    """Fraction of the drug's in-vitro potency that survives local resistance."""
-    if curve is ResponseCurve.LINEAR:
-        return 1.0 - pressure
-    raise ValueError(f"Unsupported response curve {curve!r}.")  # pragma: no cover - exhaustive
 
 
 @dataclass(frozen=True)
-class MechanismExposure:
-    """Layer 2's output for one compound: how much it depends on one mechanism."""
+class GenotypeClass:
+    """One genotype class of one therapy component, locally weighted.
 
-    mechanism: str
-    weight: float
+    ``failure_probability`` is ``phi``: the probability that this component, **given
+    alone**, fails against a parasite of this class, as 28-day PCR-corrected recrudescence.
+    Empirically it runs about 0.05 to 0.35 for marker-free parasites and about 0.2 to 0.8
+    for marker-carrying ones, and is **never 1**: see this module's docstring.
+
+    ``local_frequency`` is ``pi``: the fraction of local parasites in this class, from
+    Layer 3.
+    """
+
+    label: str
+    local_frequency: float
+    failure_probability: float
+    provenance: Provenance
+    is_resistant: bool = False
+    """Marks this class as marker-carrying.  Used only by :attr:`ResponseCurve
+    .LINEAR_SURVIVAL`, which has no ``phi`` to work from."""
+
+    def __post_init__(self) -> None:
+        if not self.label:
+            raise ValueError("a genotype class must be labelled")
+        for name, value in (
+            ("local_frequency", self.local_frequency),
+            ("failure_probability", self.failure_probability),
+        ):
+            if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} for {self.label!r} must lie in [0, 1]")
+
+
+@dataclass(frozen=True)
+class TherapyComponent:
+    """One pharmacologically distinct part of a therapy, with its local genotype mixture.
+
+    A monotherapy has one component; an artemisinin-based combination has two.  They are
+    kept separate rather than pooled because combining them multiplicatively is what
+    produces the interaction the pooled form destroys.
+    """
+
+    name: str
+    classes: tuple[GenotypeClass, ...]
     basis: EvidenceBasis = EvidenceBasis.ASSOCIATED
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.weight) or not 0.0 <= self.weight <= 1.0:
-            raise ValueError(f"exposure weight for {self.mechanism!r} must lie in [0, 1]")
-        if not self.mechanism:
-            raise ValueError("a mechanism must be named")
+        if not self.name:
+            raise ValueError("a therapy component must be named")
+        repeated = sorted(
+            label
+            for label, count in Counter(item.label for item in self.classes).items()
+            if count > 1
+        )
+        if repeated:
+            raise ValueError(f"{self.name!r} names a genotype class more than once: {repeated}")
 
+    @property
+    def frequency_mass(self) -> float:
+        """Total local frequency accounted for.  Should be 1; less means missing classes."""
+        return sum(item.local_frequency for item in self.classes)
 
-@dataclass(frozen=True)
-class LocalResistance:
-    """Layer 3's output for one mechanism in one region and year."""
+    def expected_failure(self) -> float:
+        """``q_c``: this component's failure probability against a random local parasite."""
+        return sum(item.local_frequency * item.failure_probability for item in self.classes)
 
-    mechanism: str
-    frequency: float
-    provenance: Provenance
-
-    def __post_init__(self) -> None:
-        if self.provenance is Provenance.ABSENT:
-            if self.frequency == self.frequency:  # not NaN
-                raise ValueError(
-                    f"{self.mechanism!r} is absent, so it must carry no frequency: pass "
-                    "float('nan'). A number here would be indistinguishable from a "
-                    "measured zero."
-                )
-            return
-        if not math.isfinite(self.frequency) or not 0.0 <= self.frequency <= 1.0:
-            raise ValueError(f"resistance frequency for {self.mechanism!r} must lie in [0, 1]")
+    def resistant_frequency(self) -> float:
+        """Local frequency of marker-carrying classes, for the legacy curve only."""
+        return sum(item.local_frequency for item in self.classes if item.is_resistant)
 
 
 @dataclass(frozen=True)
 class DecisionPolicy:
     """What the decision layer is willing to answer on.
 
-    ``max_unexplained_exposure`` is the share of a compound's mechanism weight that may
-    have no local data before the answer is withheld.  Covered mechanisms are renormalised
-    over the weight that remains, which silently assumes the missing mechanisms behave like
-    the present ones; this threshold is what bounds that assumption.  At the default a
-    quarter of the weight may be missing, which is tolerant -- it is a starting point to be
-    set from the validation run, not a tuned value.
-
-    ``require_measured_resistance`` refuses to answer from imputed figures at all.  Off by
-    default, because an imputed figure that is flagged as imputed is usable; turn it on for
-    a report where that flag would be dropped.
+    ``frequency_tolerance`` is how far a component's genotype frequencies may fall short of
+    summing to 1 before the answer is withheld.  Falling short means Layer 3 did not account
+    for every parasite, and renormalising the remainder would assume the unaccounted ones
+    resemble the accounted ones -- which is the assumption this layer exists to refuse to
+    make silently.
     """
 
-    max_unexplained_exposure: float = 0.25
+    response_curve: ResponseCurve = ResponseCurve.GENOTYPE_MIXTURE
     require_measured_resistance: bool = False
-    response_curve: ResponseCurve = ResponseCurve.LINEAR
+    frequency_tolerance: float = 1e-3
 
     def __post_init__(self) -> None:
-        if not 0.0 <= self.max_unexplained_exposure <= 1.0:
-            raise ValueError("max_unexplained_exposure must lie in [0, 1]")
+        if not 0.0 <= self.frequency_tolerance <= 1.0:
+            raise ValueError("frequency_tolerance must lie in [0, 1]")
 
 
 @dataclass(frozen=True)
 class DecisionInputs:
     """Everything Layer 4 needs, and deliberately nothing more.
 
-    ``chemistry_score`` is Layer 1's output as **one number**.  The type is a float rather
-    than an array so that a feature matrix cannot be passed here even by mistake; see
-    :mod:`dse.contracts.layers` for why that matters.
+    ``chemistry_score`` is Layer 1's output, carried **for provenance and not used in the
+    arithmetic**.  The literature review found that multiplying it into the answer is a
+    category error: Layer 1 predicts potency, which implies an ``EC50``, which implies the
+    monotherapy failure probability ``phi`` -- and that conversion is a PK/PD calibration
+    step this project has not built.  Until it is built, ``phi`` comes from outside and
+    **Layer 1 does not reach Layer 4 at all**.  That is an honest gap in the framework, not
+    a detail; it is recorded in D-18 and in the roadmap.
+
+    The field is a float rather than an array so that a feature matrix cannot be passed
+    here even by mistake; see :mod:`dse.contracts.layers`.
     """
 
     inchikey: str
     region_code: str
     year: int
     chemistry_score: float
-    exposures: tuple[MechanismExposure, ...]
-    local_resistance: tuple[LocalResistance, ...]
+    components: tuple[TherapyComponent, ...]
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.chemistry_score) or not 0.0 <= self.chemistry_score <= 1.0:
             raise ValueError("chemistry_score must be a probability in [0, 1]")
-        for field, values in (
-            ("exposures", [item.mechanism for item in self.exposures]),
-            ("local_resistance", [item.mechanism for item in self.local_resistance]),
-        ):
-            repeated = sorted(name for name, count in Counter(values).items() if count > 1)
-            if repeated:
-                raise ValueError(f"{field} names a mechanism more than once: {repeated}")
+        repeated = sorted(
+            name
+            for name, count in Counter(item.name for item in self.components).items()
+            if count > 1
+        )
+        if repeated:
+            raise ValueError(f"components name a therapy component more than once: {repeated}")
 
 
 @dataclass(frozen=True)
@@ -240,11 +296,12 @@ class Decision:
     year: int
     probability: float | None
     withheld: str | None
+    predicted_failure: float | None
+    component_failures: dict[str, float]
     chemistry_score: float
-    resistance_pressure: float | None
-    unexplained_exposure: float
     rests_on_imputed: bool
     weakest_basis: EvidenceBasis
+    curve: ResponseCurve
 
     @property
     def answered(self) -> bool:
@@ -252,99 +309,108 @@ class Decision:
         return self.probability is not None
 
 
-def _withhold(inputs: DecisionInputs, reason: str, unexplained: float) -> Decision:
+def _weakest(components: tuple[TherapyComponent, ...]) -> EvidenceBasis:
+    return min(
+        (item.basis for item in components),
+        key=_BASIS_ORDER.__getitem__,
+        default=EvidenceBasis.UNKNOWN,
+    )
+
+
+def _withhold(inputs: DecisionInputs, reason: str, curve: ResponseCurve) -> Decision:
     return Decision(
         inchikey=inputs.inchikey,
         region_code=inputs.region_code,
         year=inputs.year,
         probability=None,
         withheld=reason,
+        predicted_failure=None,
+        component_failures={},
         chemistry_score=inputs.chemistry_score,
-        resistance_pressure=None,
-        unexplained_exposure=unexplained,
         rests_on_imputed=False,
-        weakest_basis=min(
-            (item.basis for item in inputs.exposures),
-            key=_BASIS_ORDER.__getitem__,
-            default=EvidenceBasis.UNKNOWN,
-        ),
+        weakest_basis=_weakest(inputs.components),
+        curve=curve,
     )
+
+
+def _refusal(inputs: DecisionInputs, policy: DecisionPolicy) -> str | None:
+    """The reason no answer can be given, or None when one can."""
+    if not inputs.components:
+        return (
+            "No therapy component is characterised for this drug, so local genotype "
+            "frequencies cannot be applied to it. This is ignorance about the compound, not "
+            "evidence that it will work here, and the two must not be reported alike."
+        )
+    bare = sorted(item.name for item in inputs.components if not item.classes)
+    if bare:
+        return (
+            f"This region and year carry no genotype frequencies for {', '.join(bare)}. "
+            "Reporting the chemistry score alone would answer whether the compound is potent "
+            "anywhere, not whether it works here."
+        )
+    unknown = sorted(item.name for item in inputs.components if item.basis is EvidenceBasis.UNKNOWN)
+    if unknown:
+        return (
+            f"No validated resistance marker is known for {', '.join(unknown)}, so there is "
+            "no genotype mixture to evaluate. There is no frequency that means 'unknown'."
+        )
+    short = sorted(
+        f"{item.name} ({item.frequency_mass:.3f})"
+        for item in inputs.components
+        if abs(item.frequency_mass - 1.0) > policy.frequency_tolerance
+    )
+    if short:
+        return (
+            f"Genotype frequencies do not account for every local parasite: {', '.join(short)}. "
+            "Renormalising would assume the unaccounted parasites resemble the accounted ones."
+        )
+    if policy.require_measured_resistance:
+        imputed = sorted(
+            item.name
+            for item in inputs.components
+            if any(cls.provenance is Provenance.IMPUTED for cls in item.classes)
+        )
+        if imputed:
+            return (
+                "This policy requires measured genotype frequencies, and these are imputed: "
+                f"{', '.join(imputed)}."
+            )
+    return None
 
 
 def decide(inputs: DecisionInputs, *, policy: DecisionPolicy | None = None) -> Decision:
     """Answer "will this drug work here, now?", or state why it cannot be answered.
 
-    See the module docstring for the rule and for the fact that it is an unvalidated
-    structural baseline.
+    See the module docstring for the rule, where it came from, and the standing it has.
     """
     policy = policy or DecisionPolicy()
-    available = {
-        item.mechanism: item
-        for item in inputs.local_resistance
-        if item.provenance is not Provenance.ABSENT
-    }
+    reason = _refusal(inputs, policy)
+    if reason is not None:
+        return _withhold(inputs, reason, policy.response_curve)
 
-    total_weight = sum(item.weight for item in inputs.exposures)
-    if total_weight <= 0.0:
-        return _withhold(
-            inputs,
-            "No mechanism is known to defeat this drug, so local resistance data cannot be "
-            "applied to it. This is ignorance about the compound, not evidence that it will "
-            "work here, and the two must not be reported alike.",
-            1.0,
-        )
+    if policy.response_curve is ResponseCurve.GENOTYPE_MIXTURE:
+        per_component = {item.name: item.expected_failure() for item in inputs.components}
+        failure = math.prod(per_component.values())
+    else:
+        # The legacy form, kept only for comparison: it ignores phi entirely, so its
+        # per-component figure is a resistant-class frequency and not a failure probability.
+        per_component = {item.name: item.resistant_frequency() for item in inputs.components}
+        failure = sum(per_component.values()) / len(per_component)
 
-    covered = [item for item in inputs.exposures if item.mechanism in available]
-    covered_weight = sum(item.weight for item in covered)
-    unexplained = (total_weight - covered_weight) / total_weight
-
-    if not covered:
-        missing = sorted(item.mechanism for item in inputs.exposures)
-        return _withhold(
-            inputs,
-            f"This region and year carry no resistance data for any mechanism this drug "
-            f"depends on ({', '.join(missing)}). Reporting the chemistry score alone would "
-            "answer whether the compound is potent anywhere, not whether it works here.",
-            unexplained,
-        )
-
-    if unexplained > policy.max_unexplained_exposure:
-        return _withhold(
-            inputs,
-            f"{unexplained:.0%} of this drug's mechanism weight has no local data, above the "
-            f"{policy.max_unexplained_exposure:.0%} this policy allows. Renormalising over "
-            "the rest would assume the missing mechanisms behave like the present ones.",
-            unexplained,
-        )
-
-    rests_on_imputed = any(
-        available[item.mechanism].provenance is Provenance.IMPUTED for item in covered
-    )
-    if rests_on_imputed and policy.require_measured_resistance:
-        imputed = sorted(
-            item.mechanism
-            for item in covered
-            if available[item.mechanism].provenance is Provenance.IMPUTED
-        )
-        return _withhold(
-            inputs,
-            f"This policy requires measured resistance figures, and these are imputed: "
-            f"{', '.join(imputed)}.",
-            unexplained,
-        )
-
-    pressure = (
-        sum(item.weight * available[item.mechanism].frequency for item in covered) / covered_weight
-    )
     return Decision(
         inchikey=inputs.inchikey,
         region_code=inputs.region_code,
         year=inputs.year,
-        probability=inputs.chemistry_score * _survival(pressure, policy.response_curve),
+        probability=1.0 - failure,
         withheld=None,
+        predicted_failure=failure,
+        component_failures=per_component,
         chemistry_score=inputs.chemistry_score,
-        resistance_pressure=pressure,
-        unexplained_exposure=unexplained,
-        rests_on_imputed=rests_on_imputed,
-        weakest_basis=min((item.basis for item in covered), key=_BASIS_ORDER.__getitem__),
+        rests_on_imputed=any(
+            cls.provenance is Provenance.IMPUTED
+            for item in inputs.components
+            for cls in item.classes
+        ),
+        weakest_basis=_weakest(inputs.components),
+        curve=policy.response_curve,
     )

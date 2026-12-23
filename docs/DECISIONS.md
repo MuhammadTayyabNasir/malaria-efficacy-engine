@@ -514,3 +514,99 @@ context alone. The prior-art search (`docs/PRIOR_ART_GEOSPATIAL.md`) notes why t
 back-test is the only honest validation available — a compound never deployed has, by
 definition, no recorded failure anywhere, so the novel predictions are precisely the ones
 that cannot be scored.
+
+### D-18 superseded in part, 23 December 2026 — the arithmetic was wrong three ways
+
+D-18 above marked its own formula as "reasoned, not read" and said a literature review was
+running. The review landed the same day (`docs/FAILURE_RESPONSE_CURVE.md`, 809 lines) and
+found the form wrong in three separate ways. The original text is left above; this is what
+replaced it.
+
+**What the literature actually implies.** For a therapy with components *c* (one for a
+monotherapy, two for an ACT), each having genotype classes *k* with local frequency `π` and
+monotherapy failure probability `φ`:
+
+```
+q_c = Σ_k π_ck · φ_ck          # this component's expected failure
+F   = Π_c q_c                  # the therapy fails only if every part does
+P(works) = 1 − F
+```
+
+Failures **multiply across components**; frequencies **mix linearly within** one. This was
+recovered from the 64-genotype day-28 PCR-corrected efficacy table of Nguyen et al. (S2 Text
+to PLOS Glob Public Health 2023), which is the shared parameterisation behind all three
+independent individual-based models in the Lancet Microbe 2022 consensus study and behind
+the Nature Communications 2026 Uganda paper. Reproducing that table from this form agrees
+to within about one percentage point; multiplying *efficacies* instead of failures is wrong
+by roughly 52 points.
+
+**The three errors, each a distinct lesson.**
+
+1. **It assumed a resistant parasite always defeats the drug.** With every tracked marker at
+   100%, artemether-lumefantrine still fails only 43% of the time, artesunate-amodiaquine
+   26.5%, dihydroartemisinin-piperaquine 58.5%. `1 − pressure` is the special case
+   `φ_wt = 0, φ_res = 1`, and **neither endpoint is supported**. `φ_res` is never 1.
+2. **It collapsed the drug components into one number.** A renormalised weighted sum over
+   mechanisms destroys the artemisinin × partner-drug interaction — the single most
+   consequential thing about ACT resistance. Under the new form the interaction appears on
+   its own: adding `pfkelch13` 580Y costs about 4.5 points on a piperaquine-sensitive
+   background and about 35 on a resistant one, matching the empirical contrast. An additive
+   pressure term cannot produce that at all. A test pins both figures.
+3. **It multiplied a probability of potency by a probability of survival**, which is a
+   category error. See the next heading, because this one has a consequence beyond the
+   formula.
+
+On the worked example the old form returns 58.2% failure where the new one returns 11.6%,
+about 5× — and the 11.6% sits just above WHO's 10% action threshold, consistent with Uganda
+being the country the published modelling singles out. `ResponseCurve.LINEAR_SURVIVAL`
+retains the old form **solely** so that this comparison is reproducible in code rather than
+only in prose, and a test asserts the gap.
+
+### The consequence that is not about arithmetic: Layer 1 does not reach Layer 4
+
+Layer 1 predicts potency; potency implies an `EC50`; an `EC50` implies a monotherapy failure
+probability — and that last quantity is `φ_wt`. **The conversion is a PK/PD calibration step
+this project has never built.** Until it exists, `φ` must be supplied from outside, and
+`chemistry_score` is carried on `DecisionInputs` for provenance while taking no part in the
+arithmetic. A test asserts that changing it does not move the answer.
+
+This is worth stating as plainly as the formula correction, because it is easy to miss:
+the project's one benchmarked, published layer is currently **not connected** to the layer
+that answers the project's question. The old multiplication made it look connected. That is
+the practical cost of reasoning a formula instead of reading one — not a wrong number, but
+a missing component that a wrong number concealed.
+
+### What the withholding contract gains
+
+The refusals in D-18 are unchanged in spirit and stronger in kind: the equation makes them
+structural rather than policy. There is **no value of `π` that means "unknown"**, so a
+component with no validated marker, or with no local genotype data, cannot be evaluated at
+all — the tempting move of setting `q_c = φ_c^wt`, i.e. assuming no local resistance, is
+exactly the failure mode this layer exists to refuse. A new refusal was added: genotype
+frequencies that do not sum to 1 within tolerance mean Layer 3 did not account for every
+parasite, and renormalising the remainder would assume the unaccounted parasites resemble
+the accounted ones.
+
+### What this form does not settle
+
+**No single functional form is established in the literature** — no paper writes
+`P(failure) = g(marker prevalence)` and fits `g`. This is the arithmetic the field's shared
+parameterisation implies, made explicit, and it is adopted on the ground of being least
+likely to mislead rather than of being proven.
+
+Two limits must travel with every number it produces:
+
+- **For artemisinin markers in Africa, the link from marker to *treatment failure* is not
+  established** — only to parasite clearance rate. Uwimana et al. 2021 found `pfkelch13`
+  R561H at 13% prevalence in Rwanda with PCR-corrected AL efficacy still 93.8–97.0%. That is
+  the project's flagship mechanism, and the evidence chain stops one link short.
+- **The `φ` values need re-fitting.** Nguyen et al. note that AL efficacy studies from 2005
+  to 2015 were largely run while the 76T allele was circulating at high frequency, so they
+  are not studies on wild-type falciparum. The worked example's 11.6% is above the ~5%
+  currently observed in Ugandan therapeutic efficacy studies, and that gap is calibration,
+  not structure.
+
+`docs/FAILURE_RESPONSE_CURVE.md` section 7 lists six conditions that would make the form
+wrong, most serious first; the first is that markers co-select rather than being in linkage
+equilibrium, in which case `Π q_c` **under**estimates failure and haplotype-level
+frequencies should replace the factorisation.

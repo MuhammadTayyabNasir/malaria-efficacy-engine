@@ -177,10 +177,27 @@ deployment record to validate against — which makes the back-test in phase 5 (
 drug's identity, predict known drugs' recorded failure from structure and earlier context)
 not merely a good idea but the only honest validation available.
 
-**Layer 4's response curve is unread literature, not a finding.** D-18 records that the
-shape `survival = 1 - pressure` was reasoned rather than taken from a paper. Until
-`docs/FAILURE_RESPONSE_CURVE.md` lands, no phase may quote a Layer 4 output as a predicted
-treatment-failure rate.
+**Layer 4's response curve was unread literature, and reading it cost a component.**
+`docs/FAILURE_RESPONSE_CURVE.md` landed the same day and found the reasoned form
+`survival = 1 - pressure` wrong three ways; it is replaced by the genotype-mixture product
+recovered from Nguyen et al.'s published table, and the correction is recorded in D-18.
+
+The expensive finding is not the arithmetic. It is that **Layer 1 does not currently reach
+Layer 4 at all.** Layer 1 predicts potency, potency implies an `EC50`, and an `EC50` implies
+the monotherapy failure probability the new form needs — and that PK/PD conversion has never
+been built. The old multiplication of potency by survival made the two layers look joined
+while being a category error. So a new phase-4 item, ahead of anything else in that phase:
+
+> **Build the `EC50`-to-`φ_wt` calibration, or state in the write-up that Layer 1 is
+> benchmarked but disconnected.** Until one or the other, `φ` is supplied from outside and
+> the framework's chemistry half is decoration on its decision half. This is also the most
+> testable of the six falsification conditions in `FAILURE_RESPONSE_CURVE.md` section 7,
+> since Layer 1 is the layer that already has numbers.
+
+Still binding: no phase may quote a Layer 4 output as a predicted treatment-failure rate
+until the identity-hidden back-test has been run, and every number it does produce must
+carry the two limits in D-18 — that for artemisinin markers in Africa the marker-to-failure
+link is not established, and that the `φ` values need re-fitting against current data.
 
 ### What this does to the completeness estimate
 
