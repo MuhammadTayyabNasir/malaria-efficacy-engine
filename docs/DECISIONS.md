@@ -827,3 +827,74 @@ and whose column layout is unseen, so no parser is written against a guess.
 make §4's refusal unnecessary and would let `F = Σ_g π_g ∏_c (1 − E_{c,g})` replace the
 factorisation. Foo & Flegg 2024 model haplotypes for that reason; whether their surfaces are
 obtainable has not been checked.
+
+## D-23 — Two unfixable advisories are accepted by id, with a check that refuses to let the exemption go stale
+
+**Date:** 25 December 2026
+**Status:** accepted
+**Builds on:** D-10 (static-analyser findings are investigated, never obeyed), D-11
+
+**Context.** The pull request's `security` job failed on both Python versions. `pip-audit` found
+two advisories in **runtime** dependencies — the blocking audit, correctly, because these are
+packages the engine ships with:
+
+| Package | Advisory | What it is |
+|---|---|---|
+| `lightgbm` 4.7.0 | `CVE-2026-92786` | Out-of-bounds write parsing a crafted LightGBM **text model file**; child and split arrays unvalidated, written past the end during SHAP prediction. |
+| `pillow` 13.0.0 | `CVE-2026-137940` | Integer overflow in **ImageMath**. |
+
+Neither was caused by this branch. Both arrived as newly published advisories against pins that
+were already there.
+
+**Neither can be fixed by upgrading, and this was reproduced rather than read.** Running the
+job's exact audit locally returns both with an **empty "Fix Versions" column**, which is
+`pip-audit`'s own statement that no fixed release exists. 4.7.0 is lightgbm's newest release
+outright; Debian's tracker reports the Pillow flaw present through 13.1.0 and names no patched
+version. Pillow cannot be dropped either — it is transitive via RDKit and is pinned in
+`pyproject.toml` as a security floor, not a feature requirement.
+
+**Neither is reachable in this repository, and that is the part that justifies acceptance.**
+"No fix exists" only explains why upgrading is not the answer; it is not on its own a reason to
+accept anything.
+
+- **lightgbm:** the flaw needs a model file this project did not produce. There is no
+  `Booster(`, no `model_file=` and no `load_model(` anywhere in `src/` or `scripts/`; models are
+  trained by the pipeline and cached with joblib. `shap` is a declared dependency but
+  `dse/explain/` is an empty stub and **no module imports shap**.
+- **pillow:** nothing in `src/`, `scripts/` or `tests/` imports `PIL` at all, let alone
+  `ImageMath`.
+
+**Decision.**
+
+1. **Exempt the two advisories by id**, with `--ignore-vuln CVE-2026-92786` and
+   `--ignore-vuln CVE-2026-137940`. Never by package, never wholesale, and never by making the
+   runtime audit non-blocking. A future advisory in either package still fails the build.
+2. **Add `scripts/quality/accepted_advisories.py`, which refuses to let the exemption go
+   stale.** This is the substance of the decision, not the ignore flags. A bare
+   `--ignore-vuln` is a promise with nobody to keep it: once silenced, nothing notices when the
+   fix ships, when the dependency is dropped, or when the advisory is withdrawn, and the entry
+   outlives its reason. A second CI step re-runs the audit with **nothing** ignored and fails
+   when an accepted advisory has gained a fix version, or has stopped firing at all and left a
+   dead entry a later advisory could inherit. Each entry carries its reachability argument in
+   prose, and an entry with an empty justification also fails.
+3. **The reachability claim is the reviewable artefact.** It is written out so a reviewer can
+   check it against the code rather than trust it, and it is dated.
+
+**Why not simply leave CI red.** The workflow's own comment on the *development* audit already
+states the reason: failing the build on advisories we can neither fix nor ship "would make a red
+CI the normal state, which is how real findings get ignored". A permanently red `security` job
+trains everyone to skip past it, and the next genuine advisory arrives into a job nobody reads.
+An ignore that cannot expire is the same failure wearing the opposite mask, which is what step 2
+exists to prevent.
+
+**Verification.** The gate now reports `No known vulnerabilities found, 2 ignored`. The
+staleness check was exercised against three mutated reports and failed correctly on each: a fix
+version appearing for lightgbm, the Pillow advisory ceasing to fire, and both ceasing to fire.
+Alias handling is in place because an advisory can arrive under its `GHSA-` or `PYSEC-` id with
+the `CVE-` one only as an alias — today both report `CVE-` as the primary id with a `GHSA-`
+alias.
+
+**What would reverse it.** A fixed release for either package, which the staleness check will
+itself demand. Or any change that makes the paths reachable: loading a LightGBM model this
+project did not train, or importing `PIL`. Both are worth treating as reasons to revisit this
+entry rather than as ordinary changes.

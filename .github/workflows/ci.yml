@@ -74,6 +74,13 @@ jobs:
         # vulnerability in one of them is our problem and must stop the build.
         # --skip-editable omits dse-malaria itself, which is not on PyPI and cannot
         # be resolved by the auditor.
+        #
+        # Two advisories are exempted by id, never by package and never wholesale. Both
+        # are in dependencies with no fixed release to upgrade to, and both are in code
+        # paths this repository does not enter -- lightgbm's needs a model file we did
+        # not produce, pillow's needs ImageMath, which nothing here imports. The reasons
+        # are written out in scripts/quality/accepted_advisories.py, and the step below
+        # fails the build the moment either stops being true. See decision D-23.
         if: ${{ !cancelled() }}
         run: |
           python - <<'PY' > runtime-requirements.txt
@@ -81,7 +88,20 @@ jobs:
           data = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
           print("\n".join(data["project"]["dependencies"]))
           PY
-          pip-audit --skip-editable -r runtime-requirements.txt
+          pip-audit --skip-editable -r runtime-requirements.txt \
+            --ignore-vuln CVE-2026-92786 \
+            --ignore-vuln CVE-2026-137940
+
+      - name: Refuse a stale exemption
+        # The exemptions above are the dangerous half of this job, because nothing about
+        # an ignore expires on its own. This re-runs the audit with nothing ignored and
+        # fails if an accepted advisory has gained a fix version, or has stopped firing
+        # at all and so left a dead entry that a later advisory could inherit.
+        if: ${{ !cancelled() }}
+        run: |
+          pip-audit --skip-editable -r runtime-requirements.txt \
+            --format json --output runtime-audit.json || true
+          python scripts/quality/accepted_advisories.py runtime-audit.json
 
       - name: Audit development tooling (advisory)
         # Non-blocking by design. The dev extra drags in large transitive trees --
