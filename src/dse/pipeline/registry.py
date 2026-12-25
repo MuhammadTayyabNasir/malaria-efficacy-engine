@@ -248,7 +248,11 @@ def _random_forest(params: dict[str, Any]) -> Any:
 
 @register_model("xgboost")
 def _xgboost(params: dict[str, Any]) -> Any:
-    from xgboost import XGBClassifier
+    # Imported from the defining module rather than the package root: ``xgboost``'s root does
+    # not re-export this name explicitly, so under mypy's strict no-implicit-reexport the
+    # shorter path is an error on some versions.  ``xgboost.sklearn`` is where the class is
+    # defined and is the documented module path.
+    from xgboost.sklearn import XGBClassifier
 
     return XGBClassifier(**params)
 

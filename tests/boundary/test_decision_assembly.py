@@ -32,6 +32,15 @@ PHI_WT, PHI_RES = 0.311, 0.759
 
 VALIDATED = frozenset({"validated"})
 
+pytestmark = pytest.mark.boundary
+
+# The assembly itself needs no chemistry, but these tests read the *real* knowledge base on
+# purpose, and loading it re-derives every SMILES' InChIKey -- which needs RDKit.  The CI job
+# that exercises the core with the optional engines absent must therefore skip them, exactly as
+# it skips ``test_mechanism_kb.py``.  Keeping the real data is the deliberate trade: a fixture
+# would let the knowledge base drift away from the assumptions in ``assemble.py`` unnoticed.
+rdkit = pytest.importorskip("rdkit", reason="the mechanism knowledge base verifies structures")
+
 
 @pytest.fixture(scope="module")
 def markers() -> pd.DataFrame:
