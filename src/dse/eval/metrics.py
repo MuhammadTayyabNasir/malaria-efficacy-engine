@@ -324,7 +324,11 @@ def minimum_clusters(alpha: float) -> int:
     Printed as "[0.83, 0.83]" that reads as an extraordinarily precise result when it is
     the absence of one.
     """
-    if not math.isfinite(alpha) or alpha <= 0 or alpha >= 1:
+    # A chained comparison is the whole guard: every NaN comparison is false and so is
+    # each infinity's, which makes the ``math.isfinite`` call this used to carry alongside
+    # it redundant.  The equivalence is pinned by a parametrised boundary test rather than
+    # left to the reader.
+    if not 0.0 < alpha < 1.0:
         raise ValueError("alpha must be in (0, 1).")
     needed = 2.0 / alpha
     k = 1
@@ -405,7 +409,11 @@ def bootstrap_ci(
     # obvious unchaining, `alpha <= 0 or alpha >= 1`, silently LETS NaN THROUGH, because
     # both halves are false for NaN. That regression was caught by a test, not by
     # review. The finiteness check is therefore load-bearing, not decoration.
-    if not math.isfinite(alpha) or alpha <= 0 or alpha >= 1:
+    # A chained comparison is the whole guard: every NaN comparison is false and so is
+    # each infinity's, which makes the ``math.isfinite`` call this used to carry alongside
+    # it redundant.  The equivalence is pinned by a parametrised boundary test rather than
+    # left to the reader.
+    if not 0.0 < alpha < 1.0:
         raise ValueError("alpha must be in (0, 1).")
     n_clusters: int | None = None
     cluster_rows: list[NDArray[np.intp]] = []

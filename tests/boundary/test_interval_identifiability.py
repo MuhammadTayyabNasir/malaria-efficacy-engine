@@ -38,8 +38,14 @@ def test_the_floor_is_the_smallest_k_whose_resamples_can_express_the_tail(
         assert math.comb(2 * (expected - 1) - 1, expected - 1) < 2 / alpha
 
 
-@pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, float("nan")])
+@pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, 2.0, float("nan"), float("inf"), float("-inf")])
 def test_the_floor_rejects_an_impossible_alpha(alpha: float) -> None:
+    """Both infinities are here because the guard is a bare chained comparison.
+
+    ``not 0.0 < alpha < 1.0`` rejects NaN and both infinities on its own, which is why the
+    ``math.isfinite`` call that used to sit beside it was redundant. Without these cases
+    that equivalence would rest on reading the code rather than on running it.
+    """
     with pytest.raises(ValueError, match="alpha"):
         minimum_clusters(alpha)
 
