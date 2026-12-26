@@ -101,6 +101,36 @@ WILD_TYPE_LABEL: Final[str] = "WT"
 #: Copy-number mutant label.
 MULTIPLE_COPIES_LABEL: Final[str] = "MC"
 
+#: Whether ``TREATMENT_FAILURE_PP`` and ``TREATMENT_FAILURE_KM`` count recrudescence only.
+#: **They do.**  WHO's methods text for the database this download extracts states that
+#: studies carry "polymerase chain reaction (PCR)-correction to distinguish between
+#: treatment failures caused by reinfection from those caused by recrudescence", and Annex
+#: 2 of the 2020 *Report on antimalarial drug efficacy, resistance and response* repeats
+#: the paragraph directly over the published rates.  Ten arms checked against four
+#: open-access source papers match those papers' PCR-corrected figures and denominators.
+#: ``docs/PCR_CORRECTION.md`` holds the evidence and the four limits on it.  This constant
+#: exists so the finding travels with the code: a future download that changes the method
+#: changes this line, and :data:`PCR_CORRECTION_SOURCE` says where to re-check.
+TREATMENT_FAILURE_IS_PCR_CORRECTED: Final[bool] = True
+
+#: Where :data:`TREATMENT_FAILURE_IS_PCR_CORRECTED` was established, for re-checking.
+PCR_CORRECTION_SOURCE: Final[str] = (
+    "WHO, Global database on antimalarial drug efficacy and resistance, "
+    "https://www.who.int/teams/global-malaria-programme/case-management/"
+    "drug-efficacy-and-resistance/antimalarial-drug-efficacy-database "
+    "(accessed 26 December 2026); see docs/PCR_CORRECTION.md"
+)
+
+#: Species whose recurrences may be a **relapse** from a dormant liver stage.  Genotyping
+#: separates recrudescence from reinfection; it cannot separate either from a relapse, so
+#: a "PCR-corrected" failure rate for these species is not the recrudescence-only quantity
+#: that :data:`TREATMENT_FAILURE_IS_PCR_CORRECTED` asserts for *P. falciparum*.  312 of
+#: the download's 1 714 arms are one of these.  ``phi`` is a probability that a drug
+#: fails, so a relapse rate must not be read into it:
+#: :func:`anchor_phi_from_efficacy` refuses rather than returning a number that would look
+#: like every other ``phi`` in the project.
+RELAPSING_SPECIES: Final[frozenset[str]] = frozenset({"P. vivax", "P. ovale"})
+
 #: Labels that mean "the survey did not resolve this", not "this allele".
 GENOTYPE_SENTINELS: Final[frozenset[str]] = frozenset({"unspecified", "others", "other", ""})
 
@@ -512,7 +542,19 @@ def anchor_phi_from_efficacy(
 
     Returns ``None`` when no region-year qualifies, or when those that do carry fewer than
     ``minimum_patients`` between them.
+
+    Raises ``ValueError`` for a species in :data:`RELAPSING_SPECIES`.  That is not absent
+    data, which is what ``None`` means here; it is a request for a quantity the source
+    cannot supply, because a *P. vivax* or *P. ovale* recurrence may be a relapse and no
+    amount of genotyping separates a relapse from a recrudescence.
     """
+    if species in RELAPSING_SPECIES:
+        raise ValueError(
+            f"{species} recurrences may be relapses from dormant liver stages, which "
+            f"PCR correction cannot separate from recrudescence, so a failure rate for "
+            f"this species is not the probability that the drug failed. phi cannot be "
+            f"anchored on it. See docs/PCR_CORRECTION.md section 6.1."
+        )
     wanted = {str(item) if item is not None else None for item in alleles}
     here = frequencies[frequencies["marker_gene"] == marker_gene]
     here = here[here["mutation"].where(here["mutation"].notna(), None).isin(wanted)]

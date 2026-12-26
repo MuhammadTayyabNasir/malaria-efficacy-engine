@@ -68,10 +68,12 @@ validated `pfk13` frequency returns the Greater Mekong Subregion unprompted.
 **Still not true.** The mutant-class `phi` is still assumed, so a decision assembled from
 this data is still refused by `require_clinical_phi`, correctly. Only the artemisinins and
 mefloquine reach a measured frequency at all — the source publishes four marker types, and
-`pfdhfr`, `pfdhps`, `pfcytb` and `pfmdr1` point mutations are not among them. And whether
+`pfdhfr`, `pfdhps`, `pfcytb` and `pfmdr1` point mutations are not among them. ~~And whether
 the failure rates are PCR-corrected **is not stated by the source**, which changes what
-every number above means; [`WHO_THREATS_MAP.md`](WHO_THREATS_MAP.md) §6 says how to settle
-it, and it is the first thing to do before quoting a back-test figure.
+every number above means.~~ **Settled:** they **are** PCR-corrected, so `phi_wild_type`
+needs no adjustment and the back-test target is the day-28 PCR-corrected recrudescence that
+`combine.py` already defines `phi` as — [`PCR_CORRECTION.md`](PCR_CORRECTION.md) has the
+evidence and the four limits that survive it.
 
 **What this unblocks next.** Phase 5's back-test now has both halves in one place: 426
 country-year-site triples carry a marker survey *and* an efficacy study. That is the

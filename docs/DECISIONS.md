@@ -964,7 +964,8 @@ allele's frequency is near zero, the observed population failure rate is the wil
 that, reports the residual resistance it tolerated, the patients and the region-years, and
 returns `None` rather than a number it cannot qualify.
 
-Measured, PCR-correction status unresolved (see below):
+Measured — day-28 PCR-corrected per-protocol failure (settled below; the caption here
+originally read "PCR-correction status unresolved"):
 
 | Therapy | `phi_wild_type` | Patients | Arms |
 |---|---|---|---|
@@ -981,9 +982,22 @@ Measuring one end and announcing both would be the failure D-19 was written agai
 measured value is **0.0198**, about fifteen times smaller. Every illustrative failure
 probability computed before today was wrong in that direction.
 
-**Open, and it changes what the number means.** Neither WHO's glossary nor the download
-states whether these rates are **PCR-corrected**. Uncorrected rates count new infections as
-failures and run high — 50.6–98.7 % against 93.5–100 % for the same Niger patients. Until
-it is settled, no figure from this column may be reported as a PCR-corrected failure rate,
-and the back-test must state which it assumed. `WHO_THREATS_MAP.md` §6 records how to
-settle it.
+**Settled, 26 December 2026 — the rates are PCR-corrected.** ~~Neither WHO's glossary nor
+the download states whether these rates are **PCR-corrected**. Uncorrected rates count new
+infections as failures and run high — 50.6–98.7 % against 93.5–100 % for the same Niger
+patients. Until it is settled, no figure from this column may be reported as a PCR-corrected
+failure rate, and the back-test must state which it assumed.~~ WHO's methods text for the
+database this download extracts states that the studies carry PCR-correction "to
+distinguish between treatment failures caused by reinfection from those caused by
+recrudescence" and that rates are "calculated using the per-protocol method"; Annex 2 of
+the 2020 *Report on antimalarial drug efficacy, resistance and response* repeats that
+paragraph over the published rates; and ten arms checked against four open-access source
+papers match the papers' corrected figures and denominators, not their uncorrected ones.
+`PCR_CORRECTION.md` is the evidence and its four limits.
+
+So the two numbers in the table above are day-28 PCR-corrected per-protocol failure rates,
+which is the quantity `combine.py` already defines `phi` as, and the "PCR-correction status
+unresolved" caption on that table is withdrawn. Nothing stated elsewhere has to be
+re-stated. The limit that remains is per row, not per indicator: the download carries no
+flag for an individual study that departed from the method, and the one country WHO names
+as uncorrected — Haiti — is not in this download, which a test pins.

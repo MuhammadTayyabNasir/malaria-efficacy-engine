@@ -129,7 +129,33 @@ enough that a number from it would be an anecdote. So a decision assembled from 
 still reports `phi_source = assumed` for its mutant class, and
 `DecisionPolicy.require_clinical_phi` still refuses it. That is correct, not a shortfall.
 
-## 6. The open question that changes what these numbers mean
+## 6. The question that changed what these numbers mean — settled
+
+> **Resolved, 26 December 2026.** The rates **are PCR-corrected**: recrudescence only in
+> the numerator, PCR-confirmed reinfections struck from the denominator. WHO's methods
+> text for the database this download extracts says so, Annex 2 of the 2020
+> *Report on antimalarial drug efficacy, resistance and response* repeats the paragraph
+> over the published rates, and ten arms checked against four open-access source papers
+> match those papers' corrected figures — and their denominators — rather than their
+> uncorrected ones. [`PCR_CORRECTION.md`](PCR_CORRECTION.md) is the evidence, source by
+> source, with the four limits that survive it.
+>
+> So `phi_wild_type = 0.0198` needs no adjustment and nothing stated elsewhere in this
+> repository has to be re-stated. It is a day-28 PCR-corrected per-protocol failure rate,
+> which is what `combine.py` already defines `phi` as and what §9 of
+> [`FAILURE_RESPONSE_CURVE.md`](FAILURE_RESPONSE_CURVE.md) requires of the back-test
+> target. The two numbered consequences below are **withdrawn**: a figure from this column
+> *may* be reported as a PCR-corrected failure rate, and the back-test does not have to
+> hedge about which quantity it compared.
+>
+> One thing the answer does not reach: the download carries no per-row flag, so an
+> individual study that departed from the method cannot be identified from the file. WHO
+> names Haiti's chloroquine studies as uncorrected and those rows are not in this
+> download, which is pinned by a test. That bound is on confidence per row, not on the
+> indicator.
+
+The original wording is kept below, which is this project's convention for a superseded
+claim.
 
 **Neither the WHO glossary nor the download states whether the failure rates are
 PCR-corrected.** It says only *"Percentage of patients with treatment failure"*.
@@ -154,23 +180,27 @@ Neither has been done. It is the first thing to do before any back-test number i
 
 **Exists.** 12 664 marker-frequency rows across 438 region-years, validating against
 `MarkerFrequencySchema`. 1 714 efficacy arms validating against `TreatmentEfficacySchema`.
-A measured `phi_wild_type` for two therapies. 62 tests.
+A measured `phi_wild_type` for two therapies, now known to be PCR-corrected. 75 tests.
 
 **Does not.** The back-test itself — pairing is proven (**426** country-year-site triples
 carry both kinds of study) but nothing yet predicts and compares. A resistant-end `phi`. A
-region-code mapping from ISO2 to the environmental ingester's geography. Any drug outside
-the artemisinins and mefloquine. An answer to §6.
+region-code mapping from ISO2 to the environmental ingester's geography — and `ISO2` is not
+always ISO 3166-1 here: some Tanzanian rows carry `TA` and others `TZ`, so a mapping built
+on it would split one country in two ([`PCR_CORRECTION.md`](PCR_CORRECTION.md) §7). Any
+drug outside the artemisinins and mefloquine. ~~An answer to §6~~ — answered, and §6 says
+what it was.
 
 ## 8. How to check every claim here
 
 | Claim | Command |
 |---|---|
-| Readers and guards | `pytest tests/boundary/test_who_threats_map.py` — 62 tests |
+| Readers and guards | `pytest tests/boundary/test_who_threats_map.py` — 75 tests |
 | The real files parse | the same, with `data/who/` present; they skip without it |
 | Pairing count | `test_the_two_downloads_pair_in_enough_places_to_be_worth_joining` |
 | Weighting arithmetic | `test_two_surveys_combine_weighted_by_the_isolates_behind_them` |
 | Absence is opt-in | `test_an_unresolved_survey_declares_nothing_absent` |
 | `phi` is not the mixture | `test_phi_is_measured_only_where_the_mixture_is_not_mixed` |
+| The rates are PCR-corrected | [`PCR_CORRECTION.md`](PCR_CORRECTION.md) §8, which lists one test per claim |
 
 ## 9. Attribution
 
