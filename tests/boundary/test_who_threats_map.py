@@ -916,3 +916,92 @@ def test_the_two_downloads_pair_in_enough_places_to_be_worth_joining() -> None:
     marker_keys = set(zip(markers["region_code"], markers["year"], strict=True))
     efficacy_keys = set(zip(efficacy["region_code"], efficacy["year_start"], strict=True))
     assert len(marker_keys & efficacy_keys) > 200
+
+
+# --------------------------------------------------------- what the outcome column holds
+#
+# ``docs/PCR_CORRECTION.md`` settles whether ``TREATMENT_FAILURE_PP`` counts recrudescence
+# only.  It does.  These four tests are what that document points a reader at: the first
+# refuses a species the finding does not cover, and the other three re-derive from the real
+# download the internal evidence the document quotes, so a future WHO file that silently
+# changed method would fail here rather than in a dissertation.
+
+
+def test_a_relapsing_species_is_refused_rather_than_anchored() -> None:
+    """A relapse is not a drug failure, and no genotyping tells the two apart.
+
+    ``None`` means "no data qualified".  Asking for *P. vivax* is not that; it is asking
+    for a quantity the source cannot hold, so it raises.
+    """
+    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02),))
+    efficacy["species"] = "P. vivax"
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
+    with pytest.raises(ValueError, match="relapse"):
+        anchor_phi_from_efficacy(
+            efficacy,
+            frequencies,
+            therapy="AL",
+            marker_gene="pfk13",
+            alleles={"C580Y"},
+            species="P. vivax",
+        )
+
+
+@pytest.mark.skipif(not _EFFICACY.exists(), reason="the WHO efficacy download is not committed")
+def test_the_failure_rates_look_like_a_recrudescence_only_indicator() -> None:
+    """Internal evidence for §4, re-derived rather than quoted.
+
+    Two patterns, either of which breaking would mean the published quantity had changed.
+    A majority of *exact* zeros cannot happen in a 28-day uncorrected rate across these
+    high-transmission settings; and the Kaplan-Meier estimate sits at or below the
+    per-protocol fraction because the corrected survival analysis censors reinfected
+    patients, where an uncorrected one would accrue them as events and run above it.
+    """
+    pytest.importorskip("openpyxl")
+    from dse.ingest.who_threats_map import TREATMENT_FAILURE_IS_PCR_CORRECTED, read_efficacy_studies
+
+    assert TREATMENT_FAILURE_IS_PCR_CORRECTED
+    efficacy = read_efficacy_studies(_EFFICACY)
+    falciparum = efficacy[efficacy["species"] == "P. falciparum"]
+    assert (falciparum["treatment_failure"] == 0.0).mean() > 0.5
+
+    both = efficacy.dropna(subset=["treatment_failure_km"])
+    difference = both["treatment_failure_km"] - both["treatment_failure"]
+    assert difference.mean() <= 0.0
+    assert int((difference > 1e-9).sum()) * 5 < int((difference < -1e-9).sum())
+
+
+@pytest.mark.skipif(not _EFFICACY.exists(), reason="the WHO efficacy download is not committed")
+def test_the_measured_anchor_rests_only_on_twenty_eight_day_arms() -> None:
+    """A day-28 and a day-42 failure rate are different quantities (§4).
+
+    ``phi`` is defined in :mod:`dse.decision.combine` as 28-day PCR-corrected
+    recrudescence.  The therapies that produced an anchor are 28-day therapies in this
+    source; piperaquine's 42-day window belongs to a therapy that produced none.  If a
+    later download moved artemether-lumefantrine to 42 days, pooling would silently mix
+    two outcomes, and this is where that shows.
+    """
+    pytest.importorskip("openpyxl")
+    from dse.ingest.who_threats_map import read_efficacy_studies
+
+    efficacy = read_efficacy_studies(_EFFICACY)
+    falciparum = efficacy[efficacy["species"] == "P. falciparum"]
+    for therapy in ("Artemether-lumefantrine", "Artesunate-amodiaquine"):
+        arms = falciparum[falciparum["therapy"] == therapy]
+        assert len(arms) > 100
+        assert (arms["follow_up_days"] == 28).mean() > 0.99
+
+
+@pytest.mark.skipif(not _EFFICACY.exists(), reason="the WHO efficacy download is not committed")
+def test_the_one_country_who_flags_as_uncorrected_is_not_in_this_download() -> None:
+    """§6.2: WHO's 2020 report names Haiti's chloroquine studies as not PCR corrected.
+
+    Those rows are absent here, which is why the per-row caveat stays a caveat rather than
+    a known contamination. If a later download adds them, this fails and the document's
+    §6.2 has to be rewritten before any figure from it is quoted.
+    """
+    pytest.importorskip("openpyxl")
+    from dse.ingest.who_threats_map import read_efficacy_studies
+
+    efficacy = read_efficacy_studies(_EFFICACY)
+    assert "HT" not in set(efficacy["region_code"])
