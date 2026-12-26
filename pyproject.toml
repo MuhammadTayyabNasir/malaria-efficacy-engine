@@ -30,6 +30,9 @@ dependencies = [
     "pandera>=0.22,<0.26",
     "pyyaml>=6.0",
     "pyarrow>=16.0",
+    # The WHO Malaria Threats Map publishes both its databases as .xlsx and offers no
+    # CSV, so the Layer 3 reader needs an Excel engine; pandas delegates to this one.
+    "openpyxl>=3.1",
     # Transitive via RDKit, pinned explicitly because it is a security floor, not a
     # feature requirement: Pillow 12.3.0 carries 42 known CVEs, fixed in 13.0.0.
     "pillow>=13.0.0",

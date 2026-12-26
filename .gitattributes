@@ -1,0 +1,11 @@
+# Keep the WHO downloads exactly as WHO published them.
+#
+# Git's own binary detection would almost certainly get these right, but "almost
+# certainly" is not the standard for the only copy of a dataset that cannot be
+# re-fetched by a script -- the download needs personal details and terms acceptance,
+# so a mangled file means a human repeating a form, not a re-run. Marking them binary
+# also stops the "LF will be replaced by CRLF" conversion this repository warns about
+# on every text commit from ever being considered for them.
+*.xlsx binary
+*.xls  binary
+*.parquet binary
