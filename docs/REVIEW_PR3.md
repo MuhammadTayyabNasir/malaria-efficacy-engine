@@ -496,3 +496,173 @@ Nothing here suggests the design is wrong. The layered refusal is doing real wor
 caught 1a as an error message rather than as a silent zero, which is the whole point of it.
 What the PR is missing is a test that recomputes its own headline numbers from the committed
 workbooks, which would have caught findings 1, 2, 3 and 4 at once.
+
+---
+
+# Second pass — 26 December 2026, after `d3bef40`
+
+**Reviewer:** a second independent Opus 5.6 session, briefed to judge `d3bef40`'s three
+fixes against the real workbooks and to settle findings 7–9. Under D-26 this session both
+reviewed and wrote the fixes. Everything below was reproduced against
+`data/who/MTM_MOLECULAR_MARKER_STUDY_20261226.xlsx` and
+`MTM_THERAPEUTIC_EFFICACY_STUDY_20261226.xlsx` before being acted on; nothing is taken from
+`d3bef40`'s commit message or from this document's earlier half.
+
+## Where the nine findings stand
+
+| # | Status after `d3bef40` | Status now |
+|---|---|---|
+| 1 — copy-number absence | fixed in `declare_unobserved_absent` | **closed**, but 43 % of it was undone by finding 2's fix; see A below |
+| 2 — duplicate rows inflate denominators | denominator fixed | **reopened and closed**: the denominator was right, the numerator was still doubled; see B |
+| 3 — the `phi` anchor's justification | guard moved to the wild-type fraction | **reopened and closed**: the new guard had the same blind spot; see C |
+| 4 — documentation figures | corrected | **closed**, and corrected again: 63.4 % is now 62.8 % |
+| 5 — unfalsifiable assertion | removed | closed |
+| 6 — `clip(upper=1.0)` | replaced with a raise | closed; the raise is unreachable on this file, which is correct |
+| 7 — multi-year arms | not acted on | **closed**: the largest single correction this round, 0.0195 → 0.0162 |
+| 8 — closure tolerance's stated reason | not acted on | **closed**: docstring rewritten, and the gap is now pinned by a test |
+| 9 — compound separators | "suspected, not demonstrated" | **confirmed and closed**: `&`, not `-`, and it was live in this download |
+
+## A. The null collision came back one function over
+
+`d3bef40` added `repeated=("mutation", lambda muts: bool(muts.astype(str).duplicated()))`.
+`astype(str)` maps `None` to `"None"`, so a survey's `WT` row and its amplification row —
+both null by design, because the knowledge base grades an amplification with a null codon —
+collide exactly as they did in the key fix 1 had just repaired.
+
+```
+survey-genes flagged `repeated`: 498
+  because two rows have a null mutation: 455   (of which 400 were otherwise resolved)
+  because an allele really is repeated:   43
+resolved survey-genes: 2 429, where the rule without the flag gives 2 829
+  pfmdr1:          475 resolved -> 305   (170 lost)
+  pfplasmepsin2-3: 446 resolved -> 216   (230 lost)
+```
+
+Fix 1's headline case still passed — Uganda 2018 does get its zero row — which is why this
+was invisible. Repeats are now computed over `muts.dropna()`; resolved survey-genes are
+**2 789** and the copy-number genes are back to 475/477 and 446/454.
+
+Worth stating plainly: the `repeated` flag buys nothing even for its intended purpose. All
+43 genuinely-repeating surveys already fail closure (their totals run 1.024 to 1.316), and
+after B below they close but remain unresolved on the compound rule. It is kept as a correct
+guard against a future file, not because it changes anything today.
+
+## B. Summing a repeated allele preserved the figure the survey's own arithmetic refutes
+
+`d3bef40` fixed the denominator (8 493 → 4 757, correct) and kept summing the proportions.
+The briefing session doubted that, and the doubt holds — but the reason is better than
+"summing is arbitrary". The 43 surveys have one shape, and survey 104581 is it:
+
+```
+A675V        7.18      A675V/C469Y  1.10      R622I  0.00
+A675V        8.29      C469Y       23.76      WT    67.96     total 108.29%
+```
+
+`8.29 = 7.18 + 1.10`. The larger row is the **marginal total** of the smaller and the
+compound classes containing the allele. Two independent checks establish it: in 42 of 43 the
+larger equals that sum to the published precision, and in **43 of 43** the survey closes to
+1.000 once the larger row is removed, where not one of them closed before. Summing publishes
+Uganda 2023 `A675V` at **0.2222 where the partition gives 0.0984** — a 2.26× overstatement of
+an artemisinin-resistance marker — and 2024 at 0.1625 against 0.0797.
+
+`resolve_marginal_totals` drops the larger row only where dropping it produces that closure,
+so the source's own arithmetic is the test. A repeat it cannot explain keeps both rows, keeps
+its survey unresolved, and has that allele withheld from the frequency table for that survey.
+
+## C. The new wild-type guard had the old guard's blind spot
+
+`build_wild_type_fractions` pooled only rows whose `genotype_kind == "wild_type"`. 295
+survey-genes report no `WT` row, and they are not a random sample — **281 of them close to
+100 % across their mutant classes alone**, which is a survey stating that every isolate it
+genotyped carried a mutation. All 281 were dropped from both numerator and denominator.
+
+```
+Thailand 2017  published wild-type fraction 1.000 on 15 isolates
+               actual                       0.294 on 51 isolates (36 carried a pfk13 mutation)
+Ghana 2012     0.968 -> 0.572      Vietnam 2020  0.473 -> 0.027
+Zimbabwe 2012  1.000 -> 0.500      Thailand 2018 0.167 -> 0.021
+41 pfk13 region-years move in all; 35 are mixed (some surveys report WT, some do not)
+```
+
+This is the Ethiopia 2022 defect of finding 3, one function later. **It did not move the
+published `phi` figures**, and only because the *other* ceiling happened to catch the same
+region-years: of the 41, exactly one (Zimbabwe 2012) was admitted as quiet and refused under
+the fix, and it has no artemether-lumefantrine or artesunate-amodiaquine arm. Thailand 2017
+was excluded by its accepted-allele mass of 0.706. A guard that holds by coincidence with
+another guard is the thing finding 3 said not to rely on.
+
+A survey that closes without a `WT` row now contributes a wild-type fraction of **zero** with
+its full denominator. A survey that neither reports one nor closes has not said, and its
+region-year is excluded rather than pooled around — which costs artemether-lumefantrine one
+region-year, Ethiopia 2013, four arms and 395 patients.
+
+## D. Finding 7 is the largest correction of the round
+
+785 of 1 714 arms span more than one calendar year; four span seven; 241 of 627
+artemether-lumefantrine arms do. Matching on `year_start` reads a 2015–2020 study as evidence
+about 2015.
+
+```
+AL, start-year match:                 211 arms  14 920 patients  phi = 0.0196
+AL, quiet in every surveyed year:     200 arms  13 973 patients  phi = 0.0162
+  the 17 arms dropped: 1 348 patients failing at 0.0574, against the pool's 0.0196
+```
+
+An arm that overlaps the year resistance arrived is not an observation of the wild-type
+class, and its failure rate says so: 5.74 % against 1.96 %. A year inside the span that
+nobody surveyed is not held against the arm; an arm with no surveyed year at all is dropped.
+
+## E. Finding 9 was live, through a separator the first review did not test
+
+The first review flagged `-` and could not break it. The real gap is **`&`**: 39 distinct
+labels, 43 rows, 37 surveys, and **all 37 were classified as resolved**. Five of them declared
+a validated allele absent while reporting that very allele inside the undetected compound:
+
+```
+  1449 / 1498  ID 2015  E461G&C580Y  0.9% of 106 isolates -> C580Y declared ABSENT
+   989         VN 2015  R561H&C580Y  0.8% of 120          -> R561H declared ABSENT
+  1013         KH 2015  Y493H&C580Y  1.6% of  64          -> Y493H declared ABSENT
+  1056         GQ 2012  M476I&V589I  1.5% of  65          -> M476I declared ABSENT
+```
+
+Detection now tests the *shape* of a single substitution, `^[A-Z]\d+[A-Z]$`, rather than any
+list of separators — which also catches `581D` and `K479`, two truncated labels that name no
+codon and were being read as ungraded mutants.
+
+## F. What the briefing session doubted and was wrong about
+
+Two of its four doubts do not hold, and saying so is part of the method:
+
+- **`maximum_mutant_mass` did not inherit finding 3c's looseness.** 3c computed the
+  contamination *at* the 2 % ceiling. No pool sits there: the median admitted arm has a
+  mutant mass of 0, and the patient-weighted mean is **0.0045**, so the mixture correction
+  is at most 0.35 pp rather than 3c's "80 % of the estimate". Tightening the ceiling was
+  measured and rejected — artemether-lumefantrine moves 0.10 pp across 2 % to 0 %, a third of
+  its own mixture bound. What *was* wrong is the statistic reported: `mutant_mass_max` is a
+  maximum over region-years and bounds nothing, so `mutant_mass_mean` was added and is now
+  the field the documents quote. (Artesunate-amodiaquine is a separate matter: it moves
+  0.50 pp across the ceiling range, more than its 0.39 pp mixture bound, and
+  `WHO_THREATS_MAP.md` §5 now says so and gives it as a range.)
+- **Artesunate-amodiaquine's `marker_mass_max` of 0.000 was real.** Not a join artefact: the
+  40 region-years carried 480 matching frequency rows and 1 380 source mutant rows for the
+  validated alleles, every one of them at proportion zero. It reads 0.0007 now only because
+  the span rule admits more region-years.
+
+## G. One thing `d3bef40` withdrew that it should not have
+
+The dihydroartemisinin-piperaquine row of §5 was withdrawn as irreproducible. **It
+reproduces exactly** — 0.0110 from 89 patients in one arm, Tanzania 2017–2019 — under the
+same allele set, follow-up and ceilings as the other two rows. It stays out of the table, but
+for the correct reason: one arm of 89 patients is an anecdote, which also shows that
+`minimum_patients = 50` is too low to have caught it.
+
+## Still open
+
+- `minimum_patients = 50` admits a single-arm anchor. It did not reach the published table
+  only because the row was withdrawn for a different reason. Raising it, or requiring more
+  than one arm, is a decision rather than a patch and is not taken here.
+- `ISO2` is not consistently ISO 3166-1 in this download (`TA` and `TZ` both appear for
+  Tanzania). Noted in `PCR_CORRECTION.md` §7 and not touched here.
+- `R56H` appears once in the 2024 Uganda rows and is almost certainly `R561H` mistyped. It is
+  ungraded either way, so it joins to nothing and changes no number; it is not corrected here
+  because correcting a source typo is a different kind of decision from reading one.

@@ -915,9 +915,11 @@ indiscriminately, the refusal that Layer 4 exists for is defeated in a single li
 
 **Decision.** Filling an unreported allele with zero is a **separate, opt-in function**
 (`declare_unobserved_absent`), never part of reading, and it applies only to a survey that
-**resolved**: no `unspecified`/`others` label, proportions closing to 100 % within 0.6
-percentage points, and no compound genotype. 2 829 of 2 983 surveys qualify. The other 154
-contribute only what they reported, and the refusal downstream stands.
+**resolved**: no `unspecified`/`others` label, no genotype class naming more than one
+allele, no allele reported twice, and proportions closing to 100 % within 0.6 percentage
+points. **2 789 of 2 983 survey-genes qualify** (amended 26 December 2026, second pass; the
+figure was 2 829 when only `/` was read as a compound separator). The other 194 contribute
+only what they reported, and the refusal downstream stands.
 
 Three sub-decisions follow from the same principle:
 
@@ -928,6 +930,15 @@ Three sub-decisions follow from the same principle:
    both alleles double-counts the same parasites; dropping it loses resistant mass and
    makes the drug look better than the survey found it. Neither is safe, so the survey
    stops supporting absence.
+
+   **Amended 26 December 2026, second pass: detection is on the shape of a single codon,
+   not on a list of separators.** Testing for `/` alone missed the 39 labels the download
+   joins with `&`, so all 37 surveys carrying one were called resolved, and five of them
+   declared a validated allele absent while reporting that allele inside the undetected
+   compound — surveys 1449 and 1498 declared `C580Y` absent from Indonesia 2015 while
+   reporting `E461G&C580Y` in 0.9 % of 106 isolates. A separator list is a guess about the
+   next download; `^[A-Z]\d+[A-Z]$` is not, and it also catches the truncations `581D` and
+   `K479`, which name no codon and so can license nothing.
 3. **A denominator is pooled only across surveys that could have reported the allele.** A
    survey that resolved and found nothing *does* dilute the frequency; one that never
    looked does not. Both directions are pinned by tests with hand-computed numbers,
@@ -937,7 +948,18 @@ Three sub-decisions follow from the same principle:
 surveys including some of the largest, and would be a different kind of dishonesty — using
 only the data that suits the method. They are read; they just cannot speak to absence.
 
-**Verification.** `tests/boundary/test_who_threats_map.py`, 62 tests. The behaviour that
+4. **A repeated allele is read as a marginal total where closure says so, and refused
+   otherwise.** Added 26 December 2026, second pass. 43 surveys report one allele twice;
+   in 43 of 43 the survey's proportions close to 1.000 once the larger row is removed and
+   in 42 of 43 that larger row equals the smaller plus the compound classes containing the
+   allele, so it is a published marginal total and not a second observation.
+   `resolve_marginal_totals` drops it only where that closure appears, which makes the
+   source's own arithmetic the test rather than this project's reading of it. Summing the
+   pair instead published Uganda 2023 `A675V` at 0.2222 where the partition gives 0.0984.
+   A repeat closure cannot explain is left in place, keeps its survey unresolved, and has
+   its allele withheld from the frequency table for that survey.
+
+**Verification.** `tests/boundary/test_who_threats_map.py`, 104 tests. The behaviour that
 matters most is `test_an_unresolved_survey_declares_nothing_absent` and
 `test_an_allele_only_one_survey_could_report_keeps_only_that_surveys_isolates`.
 
@@ -967,10 +989,23 @@ returns `None` rather than a number it cannot qualify.
 Measured — day-28 PCR-corrected per-protocol failure (settled below; the caption here
 originally read "PCR-correction status unresolved"):
 
-| Therapy | `phi_wild_type` | Patients | Arms |
-|---|---|---|---|
-| Artemether-lumefantrine | **0.0195** | 15 315 | 215 |
-| Artesunate-amodiaquine | **0.0146** | 7 088 | 81 |
+| Therapy | `phi_wild_type` | Patients | Arms | Mean mutant fraction |
+|---|---|---|---|---|
+| Artemether-lumefantrine | **0.0162** | 13 973 | 200 | 0.0045 |
+| Artesunate-amodiaquine | **0.0149** | 6 176 | 78 | 0.0049 |
+
+**Amended 26 December 2026, second pass.** The figures above replace 0.0195 / 15 315 / 215
+and 0.0146 / 7 088 / 81. Three things were wrong with the guard, not with the arithmetic:
+the wild-type fraction was pooled only over rows *labelled* `WT`, so the 281 surveys that
+account for all their isolates across mutant classes alone were dropped and Thailand 2017
+published a wild-type fraction of 1.000 on 51 isolates of which 36 carried a mutation; each
+arm was matched to its **start year** although 785 of 1 714 arms span more than one calendar
+year, and the 17 artemether-lumefantrine arms whose region stopped being quiet mid-span fail
+at 5.74 % against the pool's 1.96 %; and the anchor reported the *maximum* mixture admitted
+rather than the patient-weighted mean, which is the only one of the two that bounds the
+bias. `WHO_THREATS_MAP.md` §5 holds the arithmetic and the ceiling-sensitivity table, and
+`test_the_published_phi_figures_recompute_from_the_committed_workbooks` recomputes every
+figure in it from `data/who/`.
 
 **The resistant end is deliberately not measured.** It would need an allele near fixation,
 the therapy tested there, and enough patients followed; in this source the combination is
@@ -979,7 +1014,7 @@ thin enough that any number would be an anecdote. So an assembled decision still
 Measuring one end and announcing both would be the failure D-19 was written against.
 
 **This retires an invented number.** Worked examples used `phi_wild_type = 0.311`; the
-measured value is **0.0195**, about sixteen times smaller. Every illustrative failure
+measured value is **0.0162**, about nineteen times smaller. Every illustrative failure
 probability computed before today was wrong in that direction.
 
 **Settled, 26 December 2026 — the rates are PCR-corrected.** ~~Neither WHO's glossary nor
@@ -1001,3 +1036,85 @@ unresolved" caption on that table is withdrawn. Nothing stated elsewhere has to 
 re-stated. The limit that remains is per row, not per indicator: the download carries no
 flag for an individual study that departed from the method, and the one country WHO names
 as uncorrected — Haiti — is not in this download, which a test pins.
+
+---
+
+## D-26 — The reviewer writes the fix, and this session verifies it against the data
+
+**26 December 2026.** Standing instruction, extending D-00's working rules: *"ab theek bhi
+opus 5.6 say hi theek karwana hai"*, after *"koshish karo har chhez opus 5.6 say review
+karwao or banwao wo zayada acha hai"*.
+
+Until now the loop was: an independent session reviews, this session fixes. From here the
+reviewing session also **writes the fix**, and this session's job is to brief it and then
+**check the result against the data** rather than accept the report.
+
+**Why this is not merely a preference.** The first round proved both halves of it. The
+review found three defects that the author of the code had not seen in two days of working
+on it, two of which had published wrong numbers (D-25's `phi` justification, and a
+3.96x overstatement of VN 2019 `pfmdr1`). And when this session verified those findings
+instead of trusting them, two of the review's own figures turned out slightly off — the
+graded-allele share was 63.375%, not the 62.3% this document had claimed, but the
+reviewer's own count of 2 767 mutant rows included sentinels it had elsewhere excluded.
+Neither side was reliable alone. The check in both directions is the method.
+
+**How this is applied.** A reviewing session gets: the branch, the files, the claim to
+test, and an instruction to fix what it confirms and commit on the branch under review. It
+does not open a pull request and it does not merge — the user merges (D-00). This session
+then reproduces the finding and the fix against `data/who/` before reporting either as
+true. A report is a claim about the data, not evidence from it.
+
+**The practical constraint, recorded because it already caused a mistake.** Two sessions
+sharing one checkout cannot both write. On 26 December the PCR session committed, branched
+and pushed against instruction because the correction reached it after it had acted; the
+work was sound and was re-applied, but the branch had to be reset. A session asked to
+commit on a shared branch must be told so explicitly, and the briefing session must then
+stay out of those files until it reports.
+
+---
+
+## D-27 — A fix for a null-key collision is not done until the null keys are gone from every function
+
+**26 December 2026, second review pass.** D-26's loop ran once more: Opus 5.6 reviewed and
+wrote the fixes, this session briefed it and the previous one wrote `d3bef40`. Of
+`d3bef40`'s three fixes, **one was substantially undone by another in the same commit**, and
+the reason is worth a decision rather than a commit message.
+
+**What happened.** Fix 1 removed a collision in `declare_unobserved_absent`: a wild-type row
+and a copy-number amplification both carry a null `mutation`, so keying "already reported"
+on the mutation alone let the `WT` row occupy the key the amplification zero needed. Fix 2,
+twelve lines earlier in the same file, added a `repeated` flag computed as
+`muts.astype(str).duplicated()` — which turns `None` into the string `"None"` and so makes
+the *same two rows* collide again. 455 survey-genes were flagged as repeating an allele they
+had reported once, 400 of them were marked unresolved, and `pfmdr1` fell from 475 resolved
+surveys to 305 and `pfplasmepsin2-3` from 446 to 216. Fix 1's own headline case still
+worked, which is why it was not noticed: Uganda 2018 does get its zero row. The other 400
+surveys do not.
+
+**Decision.** Where a null is a meaningful key value — as `mutation` is here, because the
+knowledge base grades an amplification with a null codon — every function that keys on it
+states how it treats the null, and `astype(str)` on a key column is treated as a defect on
+sight. `survey_resolution` now computes repeats over `muts.dropna()`, and the two
+regression tests that pin it are `test_a_wild_type_row_and_an_amplification_are_not_the_same_allele_twice`
+and `test_the_real_copy_number_surveys_can_declare_an_amplification_absent`, the second of
+which asserts a floor on the resolved count of both copy-number genes so the collision
+cannot come back quietly a third time.
+
+**And the wider rule this round earned.** Three of the four defects found this pass —
+the null collision, `build_wild_type_fractions` dropping surveys with no `WT` row, and the
+anchor matching an arm to its start year — are the same mistake in different clothes:
+**treating the absence of a row as the absence of the fact it would have recorded.** That is
+precisely what D-24 was written against for alleles, and it recurred for wild-type rows, for
+null keys and for calendar years because D-24's principle was stated about one function
+instead of about the module. It is now stated about the module: a missing row is unknown
+until something in the data says otherwise, and what says otherwise has to be named.
+
+**Verification is a recomputation, not a test of a fixture.** The first review's closing
+sentence was that the PR lacked "a test that recomputes its own headline numbers from the
+committed workbooks, which would have caught findings 1, 2, 3 and 4 at once." It was right,
+and the absence of that test is also why `d3bef40`'s own corrections could publish new
+numbers that nothing checked.
+`test_the_published_phi_figures_recompute_from_the_committed_workbooks` now derives every
+figure in `WHO_THREATS_MAP.md` §5 from `data/who/`, with the allele set, the follow-up and
+both ceilings spelled out in the test because the result moves with all of them and no
+document had named any of them.

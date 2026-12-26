@@ -22,13 +22,17 @@ from dse.contracts.schemas import MARKER_YEAR_MIN, MarkerFrequencySchema
 from dse.ingest.who_threats_map import (
     GENOTYPE_SENTINELS,
     MM_TYPE_TO_GENE,
+    PROPORTION_CLOSURE_TOLERANCE,
     PhiAnchor,
     ThreatsMapError,
+    _is_single_class,
     _normalise_genotype,
     _percent_to_fraction,
     anchor_phi_from_efficacy,
     build_marker_frequencies,
+    build_wild_type_fractions,
     declare_unobserved_absent,
+    resolve_marginal_totals,
     survey_resolution,
     therapy_components,
 )
@@ -70,6 +74,11 @@ def _frame(*studies: list[dict[str, object]]) -> pd.DataFrame:
     for study in studies:
         rows.extend(study)
     return pd.DataFrame(rows)
+
+
+def read_like(studies: pd.DataFrame) -> pd.DataFrame:
+    """What :func:`read_marker_studies` hands on, for a frame built by hand here."""
+    return resolve_marginal_totals(studies)
 
 
 # --------------------------------------------------------------------------- labels
@@ -294,14 +303,96 @@ def test_a_survey_that_reports_one_allele_twice_counts_its_isolates_once() -> No
     studies = _frame(
         _study(
             1,
-            genotypes=(("A675V", 0.0727, "mutant"), ("A675V", 0.1030, "mutant")),
+            genotypes=(
+                (None, 0.8970, "wild_type"),
+                ("A675V", 0.0727, "mutant"),
+                ("A675V", 0.1030, "mutant"),
+                ("A675V/C469Y", 0.0303, "mutant"),
+            ),
             denominator=165,
         )
     )
-    out = build_marker_frequencies(studies)
-    assert len(out) == 1
-    assert int(out["denominator"].iloc[0]) == 165, "165 isolates were genotyped, not 330"
-    assert math.isclose(float(out["marker_frequency"].iloc[0]), 0.1757, abs_tol=1e-4)
+    out = build_marker_frequencies(read_like(studies))
+    single = out[out["mutation"] == "A675V"]
+    assert len(single) == 1
+    assert int(single["denominator"].iloc[0]) == 165, "165 isolates were genotyped, not 330"
+    assert math.isclose(float(single["marker_frequency"].iloc[0]), 0.0727, abs_tol=1e-6)
+
+
+def test_the_larger_of_a_repeated_pair_is_read_as_a_marginal_total() -> None:
+    """Survey 104581's shape, which is the shape of all 43: ``A675V`` 7.18% and 8.29%,
+    ``A675V/C469Y`` 1.10%, ``C469Y`` 23.76%, ``R622I`` 0%, ``WT`` 67.96% -- 108.29%.
+
+    8.29 = 7.18 + 1.10, so the larger row is the marginal total of the smaller and the
+    compound containing the allele, and the survey closes to exactly 1.000 once it goes.
+    That closure is the test the code applies, which is why this is a reading of the source
+    and not a guess about it: 43 of 43 close after the drop, and none closed before.
+    """
+    studies = _frame(
+        _study(
+            104581,
+            genotypes=(
+                ("A675V", 0.0718, "mutant"),
+                ("A675V", 0.0829, "mutant"),
+                ("A675V/C469Y", 0.0110, "mutant"),
+                ("C469Y", 0.2376, "mutant"),
+                ("R622I", 0.0, "mutant"),
+                (None, 0.6796, "wild_type"),
+            ),
+            denominator=181,
+        )
+    )
+    assert math.isclose(float(studies["proportion"].sum()), 1.0829, abs_tol=1e-9)
+    trimmed = resolve_marginal_totals(studies)
+    assert len(trimmed) == len(studies) - 1
+    assert math.isclose(float(trimmed["proportion"].sum()), 1.0, abs_tol=1e-9)
+    kept = sorted(trimmed[trimmed["mutation"] == "A675V"]["proportion"])
+    assert kept == [0.0718], "the marginal total goes and the A675V-only class stays"
+
+
+def test_a_repeat_that_closure_cannot_explain_is_left_alone_and_refused() -> None:
+    """The fallback branch. Two readings of one allele that no marginal reading accounts
+    for are not a frequency, so the allele is dropped for that survey rather than summed
+    into a number the survey's own arithmetic refutes."""
+    studies = _frame(
+        _study(
+            7,
+            genotypes=(
+                (None, 0.50, "wild_type"),
+                ("C580Y", 0.20, "mutant"),
+                ("C580Y", 0.30, "mutant"),
+            ),
+            denominator=100,
+        )
+    )
+    assert len(resolve_marginal_totals(studies)) == len(studies), "removing either still closes"
+    out = build_marker_frequencies(resolve_marginal_totals(studies))
+    assert out.empty, "C580Y was reported twice and is published for no one"
+
+
+def test_a_marginal_total_restores_the_frequency_the_sum_overstated() -> None:
+    """Uganda 2023 ``A675V``, in miniature: 0.2222 published by summing, 0.0984 by the
+    partition -- a 2.26x overstatement of an artemisinin-resistance marker."""
+    studies = _frame(
+        _study(
+            1,
+            genotypes=(
+                ("A675V", 0.10, "mutant"),
+                ("A675V", 0.14, "mutant"),
+                ("A675V/C469Y", 0.04, "mutant"),
+                (None, 0.86, "wild_type"),
+            ),
+            denominator=200,
+        )
+    )
+    # What summing the pair would publish, which is what this module used to do.
+    assert math.isclose(float(studies[studies["mutation"] == "A675V"]["proportion"].sum()), 0.24)
+    partitioned = build_marker_frequencies(resolve_marginal_totals(studies))
+    row = partitioned[partitioned["mutation"] == "A675V"]
+    assert math.isclose(float(row["marker_frequency"].iloc[0]), 0.10)
+    assert int(row["denominator"].iloc[0]) == 200
+    # 0.24 / 0.10 is the 2.26x of Uganda 2023 to one decimal place of the same shape.
+    assert 0.24 / float(row["marker_frequency"].iloc[0]) > 2.0
 
 
 def test_a_survey_that_repeats_an_allele_cannot_declare_anything_absent() -> None:
@@ -321,6 +412,117 @@ def test_a_survey_that_repeats_an_allele_cannot_declare_anything_absent() -> Non
     assert not bool(survey_resolution(studies).iloc[0]["is_resolved"])
     filled = declare_unobserved_absent(studies, alleles={"pfk13": {"A675V", "C469Y", "R561H"}})
     assert "R561H" not in set(filled["mutation"].dropna())
+
+
+def test_a_wild_type_row_and_an_amplification_are_not_the_same_allele_twice() -> None:
+    """The null collision again, in ``survey_resolution`` this time.
+
+    ``_normalise_genotype`` gives a null mutation to a wild-type row **and** to a
+    copy-number amplification, so testing for repeats with ``muts.astype(str).duplicated()``
+    makes a survey's ``WT`` row collide with its ``MC`` row on the string ``"None"``. That
+    spelling flagged 455 survey-genes as repeating an allele they had reported once, marked
+    400 of them unresolved, and cut ``pfmdr1`` from 475 resolved surveys to 305 and
+    ``pfplasmepsin2-3`` from 446 to 216 -- undoing most of the copy-number absence
+    declaration it shipped beside.
+    """
+    studies = _frame(
+        _study(
+            1,
+            gene="pfmdr1",
+            mm_type="Pfmdr1 amplifications",
+            genotypes=((None, 0.80, "wild_type"), (None, 0.20, "mutant")),
+        )
+    )
+    row = survey_resolution(studies).iloc[0]
+    assert not bool(row["repeated"]), "a WT row and an amplification are two classes, not one"
+    assert bool(row["is_resolved"])
+
+
+def test_a_compound_joined_with_an_ampersand_unresolves_its_survey() -> None:
+    """``/`` is not the only separator the download uses.
+
+    37 surveys join codons with ``&`` -- ``E461G&C580Y``, ``R561H&C580Y``, ``Y493H&C580Y``
+    -- and a ``/``-only test called every one of them resolved. Five then declared a
+    validated allele absent while reporting it inside the undetected compound: surveys 1449
+    and 1498 declared ``C580Y`` absent from Indonesia 2015 while reporting ``E461G&C580Y``
+    in 0.9% of 106 isolates. Detection is on the *shape* of a single codon, so the next
+    separator does not need to be guessed either.
+    """
+    studies = _frame(
+        _study(
+            1449,
+            genotypes=((None, 0.991, "wild_type"), ("E461G&C580Y", 0.009, "mutant")),
+            denominator=106,
+        )
+    )
+    row = survey_resolution(studies).iloc[0]
+    assert bool(row["compound"]), "E461G&C580Y names two codons"
+    assert not bool(row["is_resolved"])
+    filled = declare_unobserved_absent(studies, alleles={"pfk13": {"C580Y"}})
+    assert len(filled) == len(studies), "it must not declare C580Y absent while reporting it"
+
+
+@pytest.mark.parametrize(
+    ("label", "single"),
+    [
+        ("C580Y", True),
+        (None, True),
+        ("K76T", True),
+        ("A675V/C469Y", False),
+        ("E461G&C580Y", False),
+        ("M579T-N657H/R597G-T677S", False),
+        ("581D", False),
+        ("K479", False),
+    ],
+)
+def test_only_one_substitution_is_one_genotype_class(label: object, single: bool) -> None:
+    """``581D`` has lost its wild-type residue and ``K479`` its mutant one. Neither joins to
+    the knowledge base and neither can be assigned to a class, so neither may license a
+    claim of absence."""
+    assert _is_single_class(label) is single
+
+
+def test_a_survey_with_no_wild_type_row_reports_a_wild_type_fraction_of_zero() -> None:
+    """288 of the 295 survey-genes that report no ``WT`` row close across their mutant
+    classes alone, which is a survey saying every isolate it genotyped carried a mutation.
+
+    Pooling only the rows labelled ``WT`` dropped all of them, so Thailand 2017 published a
+    wild-type fraction of 1.000 while 36 of its 51 genotyped isolates carried a ``pfk13``
+    mutation. That is the Ethiopia 2022 defect one function over.
+    """
+    studies = _frame(
+        _study(1, genotypes=((None, 1.0, "wild_type"),), denominator=15),
+        _study(2, genotypes=(("C580Y", 0.60, "mutant"), ("R561H", 0.40, "mutant")), denominator=36),
+    )
+    out = build_wild_type_fractions(studies)
+    assert len(out) == 1
+    assert int(out["denominator"].iloc[0]) == 51, "all 51 isolates were genotyped"
+    assert math.isclose(float(out["wild_type_fraction"].iloc[0]), 15 / 51, abs_tol=1e-9)
+
+
+def test_a_survey_that_neither_reports_nor_accounts_for_wild_type_is_marked_unknown() -> None:
+    """It has not said what its wild-type share was, so the region-year cannot show it is
+    quiet and ``anchor_phi_from_efficacy`` refuses it rather than pooling around it."""
+    studies = _frame(
+        _study(1, genotypes=((None, 1.0, "wild_type"),), denominator=400),
+        _study(2, genotypes=(("C580Y", 0.30, "mutant"),), denominator=100),
+    )
+    out = build_wild_type_fractions(studies)
+    assert int(out["unknown_surveys"].iloc[0]) == 1
+    assert int(out["denominator"].iloc[0]) == 400, "the survey that never said is not pooled"
+    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02),))
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
+    assert (
+        anchor_phi_from_efficacy(
+            efficacy,
+            frequencies,
+            wild_type=out,
+            therapy="AL",
+            marker_gene="pfk13",
+            alleles={"C580Y"},
+        )
+        is None
+    )
 
 
 def test_declaring_absence_never_overwrites_a_reported_frequency() -> None:
@@ -616,6 +818,98 @@ def test_the_anchor_reports_both_ceilings_so_the_claim_can_be_checked() -> None:
     assert "0.015" in anchor.describe()
 
 
+def test_an_arm_is_refused_where_its_own_later_years_were_not_quiet() -> None:
+    """785 of the download's 1 714 arms span more than one calendar year, four of them
+    seven, and matching on ``year_start`` alone read a study that ran 2015-2020 as evidence
+    about 2015.
+
+    The 17 artemether-lumefantrine arms whose region stopped being quiet partway through
+    their own span fail at 5.74% against the 1.96% of the pool they were averaged into. An
+    arm that overlaps the year resistance arrived is not an observation of the wild-type
+    class.
+    """
+    efficacy = _efficacy((("KH", 2015, "AL", 500, 0.0574),))
+    efficacy.loc[0, "year_end"] = 2017
+    frequencies = _frequencies(
+        (("KH", 2015, "C580Y", 0.0), ("KH", 2016, "C580Y", 0.0), ("KH", 2017, "C580Y", 0.60))
+    )
+    wild = _wild_type((("KH", 2015, 1.0), ("KH", 2016, 1.0), ("KH", 2017, 0.40)))
+    assert (
+        anchor_phi_from_efficacy(
+            efficacy,
+            frequencies,
+            wild_type=wild,
+            therapy="AL",
+            marker_gene="pfk13",
+            alleles={"C580Y"},
+        )
+        is None
+    ), "2017 was not quiet and the arm ran into 2017"
+
+
+def test_a_year_nobody_surveyed_is_not_held_against_a_multi_year_arm() -> None:
+    """ "Quiet wherever we looked, and we looked at least once." A gap in the surveys is the
+    source not looking, which is different from the source finding resistance."""
+    efficacy = _efficacy((("UG", 2015, "AL", 500, 0.02),))
+    efficacy.loc[0, "year_end"] = 2018
+    frequencies = _frequencies((("UG", 2015, "C580Y", 0.0), ("UG", 2018, "C580Y", 0.0)))
+    wild = _wild_type((("UG", 2015, 1.0), ("UG", 2018, 1.0)))
+    anchor = anchor_phi_from_efficacy(
+        efficacy,
+        frequencies,
+        wild_type=wild,
+        therapy="AL",
+        marker_gene="pfk13",
+        alleles={"C580Y"},
+    )
+    assert anchor is not None
+    assert anchor.region_years == (("UG", 2015), ("UG", 2018))
+    assert math.isclose(anchor.phi, 0.02)
+
+
+def test_an_arm_with_no_surveyed_year_in_its_span_is_dropped() -> None:
+    """There is nothing to check it against, and an unchecked arm is not an anchor."""
+    efficacy = _efficacy((("UG", 2015, "AL", 500, 0.02), ("KE", 2030, "AL", 500, 0.40)))
+    efficacy.loc[1, "year_end"] = 2031
+    frequencies = _frequencies((("UG", 2015, "C580Y", 0.0),))
+    wild = _wild_type((("UG", 2015, 1.0),))
+    anchor = anchor_phi_from_efficacy(
+        efficacy,
+        frequencies,
+        wild_type=wild,
+        therapy="AL",
+        marker_gene="pfk13",
+        alleles={"C580Y"},
+    )
+    assert anchor is not None
+    assert anchor.arms == 1
+    assert math.isclose(anchor.phi, 0.02)
+
+
+def test_the_anchor_reports_the_mixture_its_patients_came_from_not_the_worst_case() -> None:
+    """A maximum over region-years bounds nothing: one small arm at the ceiling moves it
+    while contributing almost no patients.
+
+    900 patients drawn from a 0.2%-mutant region-year and 100 from a 1.9% one average
+    0.37%, not 1.9%, and 0.37% is the number that bounds the bias in ``phi``.
+    """
+    efficacy = _efficacy((("UG", 2020, "AL", 900, 0.02), ("KE", 2019, "AL", 100, 0.02)))
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0), ("KE", 2019, "C580Y", 0.0)))
+    wild = _wild_type((("UG", 2020, 0.998), ("KE", 2019, 0.981)))
+    anchor = anchor_phi_from_efficacy(
+        efficacy,
+        frequencies,
+        wild_type=wild,
+        therapy="AL",
+        marker_gene="pfk13",
+        alleles={"C580Y"},
+    )
+    assert anchor is not None
+    assert math.isclose(anchor.mutant_mass_max, 0.019, abs_tol=1e-9)
+    assert math.isclose(anchor.mutant_mass_mean, (900 * 0.002 + 100 * 0.019) / 1000, abs_tol=1e-9)
+    assert "0.0037" in anchor.describe()
+
+
 def test_the_anchor_pools_patients_not_studies() -> None:
     """A 900-patient arm and a 100-patient arm are not half the evidence each."""
     efficacy = _efficacy((("UG", 2020, "AL", 900, 0.01), ("KE", 2019, "AL", 100, 0.11)))
@@ -733,6 +1027,7 @@ def test_the_anchor_is_immutable() -> None:
         arms=1,
         marker_mass_max=0.0,
         mutant_mass_max=0.0,
+        mutant_mass_mean=0.0,
         region_years=(("UG", 2020),),
     )
     with pytest.raises((AttributeError, TypeError)):
@@ -1071,6 +1366,96 @@ def test_the_real_marker_download_reaches_the_layer_four_contract() -> None:
     assert frequencies["marker_frequency"].max() <= 1.0
 
 
+@pytest.mark.skipif(not _MARKERS.exists(), reason="the WHO marker download is not committed")
+def test_the_closure_tolerance_sits_in_a_real_gap_in_the_real_file() -> None:
+    """0.006 is chosen from this gap, not from a rounding argument.
+
+    Sorted, the deviations ``|total - 1|`` run 0.000, 0.001, 0.002, 0.003 and then jump to
+    0.010 with nothing in between, so every tolerance in (0.003, 0.010) gives the same
+    split. This pins the gap, because if a future download fills it the constant stops
+    being a choice between two kinds of survey and starts being arbitrary.
+    """
+    pytest.importorskip("openpyxl")
+    from dse.ingest.who_threats_map import read_marker_studies
+
+    deviation = (survey_resolution(read_marker_studies(_MARKERS))["total"] - 1.0).abs()
+    assert deviation[deviation <= PROPORTION_CLOSURE_TOLERANCE].max() <= 0.0031
+    assert deviation[deviation > PROPORTION_CLOSURE_TOLERANCE].min() >= 0.0099
+
+
+@pytest.mark.skipif(not _MARKERS.exists(), reason="the WHO marker download is not committed")
+def test_the_real_copy_number_surveys_can_declare_an_amplification_absent() -> None:
+    """Both halves of the defect that split fix 1 from fix 2.
+
+    The amplification zero has to be emitted at all (the key collision in
+    ``declare_unobserved_absent``), and the survey has to stay resolved once it is (the key
+    collision in ``survey_resolution``). With either one wrong, Layer 4 can answer only
+    where resistance has been found.
+    """
+    pytest.importorskip("openpyxl")
+    from dse.ingest.who_threats_map import read_marker_studies
+
+    studies = read_marker_studies(_MARKERS)
+    resolution = survey_resolution(studies)
+    for gene, floor in (("pfmdr1", 450), ("pfplasmepsin2-3", 430)):
+        resolved = int(resolution[resolution["marker_gene"] == gene]["is_resolved"].sum())
+        assert resolved >= floor, f"{gene}: {resolved} resolved surveys is a null collision"
+
+    frequencies = build_marker_frequencies(
+        declare_unobserved_absent(studies, alleles={"pfmdr1": [None]})
+    )
+    uganda = frequencies[
+        (frequencies["region_code"] == "UG")
+        & (frequencies["year"] == 2018)
+        & (frequencies["marker_gene"] == "pfmdr1")
+    ]
+    assert len(uganda) == 1, "a 520-isolate survey found no amplification and must say so"
+    assert float(uganda["marker_frequency"].iloc[0]) == 0.0
+    assert int(uganda["denominator"].iloc[0]) == 520
+
+
+@pytest.mark.skipif(not _MARKERS.exists(), reason="the WHO marker download is not committed")
+def test_no_real_survey_declares_an_allele_absent_that_it_reports_in_a_compound() -> None:
+    """The check that closes finding 9 against the file rather than against a separator.
+
+    Five surveys used to fail it, all through ``&``: 1449 and 1498 declared ``C580Y`` absent
+    from Indonesia 2015 while reporting ``E461G&C580Y`` in 0.9% of 106 isolates.
+    """
+    pytest.importorskip("openpyxl")
+    from dse.ingest.who_threats_map import read_marker_studies
+
+    studies = read_marker_studies(_MARKERS)
+    graded = {
+        "F446I",
+        "N458Y",
+        "M476I",
+        "Y493H",
+        "R539T",
+        "I543T",
+        "P553L",
+        "R561H",
+        "P574L",
+        "C580Y",
+        "C469Y",
+        "A675V",
+    }
+    filled = declare_unobserved_absent(studies, alleles={"pfk13": graded})
+    added = filled.loc[len(studies) :]
+    reported: dict[object, set[str]] = {}
+    for study_id, label in zip(studies["ID"], studies["mutation"], strict=True):
+        if label is None or not isinstance(label, str):
+            continue
+        reported.setdefault(study_id, set()).update(
+            part.strip() for chunk in label.split("/") for part in chunk.split("&")
+        )
+    offenders = [
+        (study_id, allele)
+        for study_id, allele in zip(added["ID"], added["mutation"], strict=True)
+        if isinstance(allele, str) and allele in reported.get(study_id, set())
+    ]
+    assert offenders == [], f"absence declared for an allele the survey reports: {offenders[:5]}"
+
+
 @pytest.mark.skipif(not _EFFICACY.exists(), reason="the WHO efficacy download is not committed")
 def test_the_real_efficacy_download_reaches_the_outcome_contract() -> None:
     pytest.importorskip("openpyxl")
@@ -1081,6 +1466,75 @@ def test_the_real_efficacy_download_reaches_the_outcome_contract() -> None:
     assert (efficacy["treatment_failure"] >= 0.0).all()
     assert (efficacy["treatment_failure"] <= 1.0).all()
     assert set(efficacy["follow_up_days"]) <= {28, 42}
+
+
+#: The ``pfk13`` alleles the knowledge base grades ``validated``, which is the set the
+#: published ``phi`` figures are measured over.  Spelled out here rather than loaded,
+#: because the point of the test below is that the published number depends on this choice
+#: and no document named it: the first draft of ``WHO_THREATS_MAP.md`` reported 0.0198
+#: without saying that the full graded set gives 0.0203 and ``C580Y``/``R561H`` alone 0.0230.
+_VALIDATED_PFK13: frozenset[str] = frozenset(
+    {
+        "F446I",
+        "N458Y",
+        "M476I",
+        "Y493H",
+        "R539T",
+        "I543T",
+        "P553L",
+        "R561H",
+        "P574L",
+        "C580Y",
+        "C469Y",
+        "A675V",
+    }
+)
+
+
+@pytest.mark.skipif(
+    not (_MARKERS.exists() and _EFFICACY.exists()),
+    reason="both WHO downloads are needed to anchor phi",
+)
+def test_the_published_phi_figures_recompute_from_the_committed_workbooks() -> None:
+    """The test the first review said was missing, and it would have caught four findings.
+
+    Every figure in ``WHO_THREATS_MAP.md`` section 5 is recomputed here from the two files
+    in ``data/who/``, with the allele set, the follow-up and both ceilings stated, because
+    the number moves with all of them and none of them was written down. If WHO republishes
+    the download, this fails and the document has to be re-derived rather than quietly
+    becoming false.
+    """
+    pytest.importorskip("openpyxl")
+    from dse.ingest.who_threats_map import read_efficacy_studies, read_marker_studies
+
+    studies = read_marker_studies(_MARKERS)
+    efficacy = read_efficacy_studies(_EFFICACY)
+    filled = declare_unobserved_absent(studies, alleles={"pfk13": _VALIDATED_PFK13})
+    frequencies = build_marker_frequencies(filled)
+    wild_type = build_wild_type_fractions(filled)
+
+    expected = {
+        "Artemether-lumefantrine": (0.0162, 13_973, 200),
+        "Artesunate-amodiaquine": (0.0149, 6_176, 78),
+    }
+    for therapy, (phi, patients, arms) in expected.items():
+        anchor = anchor_phi_from_efficacy(
+            efficacy,
+            frequencies,
+            wild_type=wild_type,
+            therapy=therapy,
+            marker_gene="pfk13",
+            alleles=_VALIDATED_PFK13,
+            follow_up_days=28,
+        )
+        assert anchor is not None, therapy
+        assert math.isclose(anchor.phi, phi, abs_tol=5e-5), f"{therapy}: {anchor.phi}"
+        assert anchor.patients == patients, f"{therapy}: {anchor.patients}"
+        assert anchor.arms == arms, f"{therapy}: {anchor.arms}"
+        # The mixture the patients came from is what bounds the bias, and it must stay far
+        # enough below the admission ceiling that the correction is small.
+        assert anchor.mutant_mass_mean <= 0.006, f"{therapy}: {anchor.mutant_mass_mean}"
+        assert anchor.mutant_mass_max <= 0.02
 
 
 @pytest.mark.skipif(
