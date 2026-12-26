@@ -236,6 +236,93 @@ def test_an_unresolved_survey_declares_nothing_absent() -> None:
     assert len(filled) == len(studies)
 
 
+def test_a_resolved_copy_number_survey_declares_the_amplification_absent() -> None:
+    """The twin of the ``pfk13`` test above, for the gene where it used to fail silently.
+
+    ``_normalise_genotype`` returns a null mutation for a wild-type row **and** for a
+    copy-number amplification, because the knowledge base grades amplifications with a null
+    codon. Keying "already reported" on the mutation alone let the ``WT`` row occupy the key
+    the amplification zero needed, so no copy-number allele was ever declared absent: 496
+    resolved surveys that found no amplification emitted nothing, and Layer 4 could answer
+    only where resistance had been found.
+    """
+    studies = _frame(
+        _study(
+            1, gene="pfmdr1", mm_type="Pfmdr1 amplifications", genotypes=((None, 1.0, "wild_type"),)
+        )
+    )
+    filled = declare_unobserved_absent(studies, alleles={"pfmdr1": {None}})
+    added = filled[filled["genotype_kind"] == "mutant"]
+    assert len(added) == 1, "the amplification must be declared absent, not skipped"
+    assert float(added["proportion"].iloc[0]) == 0.0
+    assert int(added["denominator"].iloc[0]) == 120
+
+
+def test_a_copy_number_survey_that_saw_nothing_dilutes_the_amplification_frequency() -> None:
+    """VN 2019 published ``pfmdr1`` at 0.0245 of 372 isolates; the evidence gives 0.0062 of
+    1 474. The arithmetic of that 3.96x overstatement, in miniature."""
+    studies = _frame(
+        _study(
+            1,
+            gene="pfmdr1",
+            mm_type="Pfmdr1 amplifications",
+            genotypes=((None, 0.90, "wild_type"), (None, 0.10, "mutant")),
+            denominator=100,
+        ),
+        _study(
+            2,
+            gene="pfmdr1",
+            mm_type="Pfmdr1 amplifications",
+            genotypes=((None, 1.0, "wild_type"),),
+            denominator=300,
+        ),
+    )
+    out = build_marker_frequencies(declare_unobserved_absent(studies, alleles={"pfmdr1": {None}}))
+    row = out.iloc[0]
+    assert int(row["denominator"]) == 400
+    assert math.isclose(float(row["marker_frequency"]), 0.025)
+
+
+def test_a_survey_that_reports_one_allele_twice_counts_its_isolates_once() -> None:
+    """43 real surveys repeat an allele. UG 2023 reports ``A675V`` at 7.27% and 10.30% of
+    the same 165 isolates, and summing row denominators published that country-year over
+    8 493 isolates when 4 757 were genotyped.
+
+    ``denominator`` is the column ``minimum_denominator`` is calibrated on, so inflating it
+    defeats the guard that keeps a one-isolate survey from moving a decision.
+    """
+    studies = _frame(
+        _study(
+            1,
+            genotypes=(("A675V", 0.0727, "mutant"), ("A675V", 0.1030, "mutant")),
+            denominator=165,
+        )
+    )
+    out = build_marker_frequencies(studies)
+    assert len(out) == 1
+    assert int(out["denominator"].iloc[0]) == 165, "165 isolates were genotyped, not 330"
+    assert math.isclose(float(out["marker_frequency"].iloc[0]), 0.1757, abs_tol=1e-4)
+
+
+def test_a_survey_that_repeats_an_allele_cannot_declare_anything_absent() -> None:
+    """It has not partitioned its isolates, whatever its proportions add to."""
+    studies = _frame(
+        _study(
+            1,
+            genotypes=(
+                (None, 0.60, "wild_type"),
+                ("A675V", 0.0727, "mutant"),
+                ("A675V", 0.1030, "mutant"),
+                ("C469Y", 0.2297, "mutant"),
+            ),
+            denominator=165,
+        )
+    )
+    assert not bool(survey_resolution(studies).iloc[0]["is_resolved"])
+    filled = declare_unobserved_absent(studies, alleles={"pfk13": {"A675V", "C469Y", "R561H"}})
+    assert "R561H" not in set(filled["mutation"].dropna())
+
+
 def test_declaring_absence_never_overwrites_a_reported_frequency() -> None:
     studies = _frame(_study(1, genotypes=((None, 0.95, "wild_type"), ("C580Y", 0.05, "mutant"))))
     filled = declare_unobserved_absent(studies, alleles={"pfk13": {"C580Y"}})
@@ -431,34 +518,116 @@ def _frequencies(rows: tuple[tuple[str, int, str, float], ...]) -> pd.DataFrame:
     )
 
 
+def _wild_type(rows: tuple[tuple[str, int, float], ...]) -> pd.DataFrame:
+    """The survey's own wild-type proportion, which is what "not mixed" actually means."""
+    return pd.DataFrame(
+        [
+            {
+                "region_code": code,
+                "year": year,
+                "marker_gene": "pfk13",
+                "wild_type_fraction": fraction,
+                "denominator": 200,
+            }
+            for code, year, fraction in rows
+        ]
+    )
+
+
 def test_phi_is_measured_only_where_the_mixture_is_not_mixed() -> None:
     """Two region-years; only one has resistance near zero.
 
-    The anchor must pool UG 2020 alone.  Pooling TZ 2020 as well would average a
+    The anchor must pool UG 2020 alone. Pooling TZ 2020 as well would average a
     wild-type failure rate with a mixed one and call the result ``phi`` for wild type.
     """
-    efficacy = _efficacy(
-        (("UG", 2020, "AL", 1000, 0.02), ("TZ", 2020, "AL", 1000, 0.40)),
-    )
-    frequencies = _frequencies(
-        (("UG", 2020, "C580Y", 0.005), ("TZ", 2020, "C580Y", 0.60)),
-    )
+    efficacy = _efficacy((("UG", 2020, "AL", 1000, 0.02), ("TZ", 2020, "AL", 1000, 0.40)))
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.005), ("TZ", 2020, "C580Y", 0.60)))
+    wild = _wild_type((("UG", 2020, 0.995), ("TZ", 2020, 0.40)))
     anchor = anchor_phi_from_efficacy(
-        efficacy, frequencies, therapy="AL", marker_gene="pfk13", alleles={"C580Y"}
+        efficacy,
+        frequencies,
+        wild_type=wild,
+        therapy="AL",
+        marker_gene="pfk13",
+        alleles={"C580Y"},
     )
     assert anchor is not None
     assert math.isclose(anchor.phi, 0.02)
     assert anchor.region_years == (("UG", 2020),)
 
 
+def test_a_region_year_mostly_mutant_is_refused_even_when_little_of_it_is_graded() -> None:
+    """The defect this guard was added for, as a test.
+
+    Ethiopia 2022 carried a ``pfk13`` mutation in 43.8% of 858 isolates while only 0.23%
+    of them were a *validated* codon. Checking the graded alleles alone admitted it to a
+    **wild-type** estimate. The claim being made is that the mixture has one component, so
+    the survey's own wild-type proportion is what has to be checked.
+    """
+    efficacy = _efficacy((("ET", 2022, "AL", 800, 0.09),))
+    frequencies = _frequencies((("ET", 2022, "C580Y", 0.0023),))
+    wild = _wild_type((("ET", 2022, 0.5617),))
+    assert (
+        anchor_phi_from_efficacy(
+            efficacy,
+            frequencies,
+            wild_type=wild,
+            therapy="AL",
+            marker_gene="pfk13",
+            alleles={"C580Y"},
+        )
+        is None
+    )
+
+
+def test_a_region_year_with_no_wild_type_row_is_excluded_not_assumed_quiet() -> None:
+    """It cannot show that it is quiet, and silence is not evidence of absence."""
+    efficacy = _efficacy((("UG", 2020, "AL", 1000, 0.02),))
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
+    assert (
+        anchor_phi_from_efficacy(
+            efficacy,
+            frequencies,
+            wild_type=_wild_type(()),
+            therapy="AL",
+            marker_gene="pfk13",
+            alleles={"C580Y"},
+        )
+        is None
+    )
+
+
+def test_the_anchor_reports_both_ceilings_so_the_claim_can_be_checked() -> None:
+    """``marker_mass_max`` alone concealed a 43.8% mutant fraction behind a 0.23% graded one."""
+    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02),))
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.004),))
+    wild = _wild_type((("UG", 2020, 0.985),))
+    anchor = anchor_phi_from_efficacy(
+        efficacy,
+        frequencies,
+        wild_type=wild,
+        therapy="AL",
+        marker_gene="pfk13",
+        alleles={"C580Y"},
+    )
+    assert anchor is not None
+    assert math.isclose(anchor.marker_mass_max, 0.004)
+    assert math.isclose(anchor.mutant_mass_max, 0.015)
+    assert "0.015" in anchor.describe()
+
+
 def test_the_anchor_pools_patients_not_studies() -> None:
     """A 900-patient arm and a 100-patient arm are not half the evidence each."""
-    efficacy = _efficacy(
-        (("UG", 2020, "AL", 900, 0.01), ("KE", 2019, "AL", 100, 0.11)),
-    )
+    efficacy = _efficacy((("UG", 2020, "AL", 900, 0.01), ("KE", 2019, "AL", 100, 0.11)))
     frequencies = _frequencies((("UG", 2020, "C580Y", 0.0), ("KE", 2019, "C580Y", 0.0)))
+    wild = _wild_type((("UG", 2020, 1.0), ("KE", 2019, 1.0)))
     anchor = anchor_phi_from_efficacy(
-        efficacy, frequencies, therapy="AL", marker_gene="pfk13", alleles={"C580Y"}
+        efficacy,
+        frequencies,
+        wild_type=wild,
+        therapy="AL",
+        marker_gene="pfk13",
+        alleles={"C580Y"},
     )
     assert anchor is not None
     assert math.isclose(anchor.phi, (900 * 0.01 + 100 * 0.11) / 1000)
@@ -470,9 +639,15 @@ def test_no_anchor_where_resistance_is_everywhere() -> None:
     """The resistant end is deliberately not measured here; ``None`` is the answer."""
     efficacy = _efficacy((("VN", 2022, "AL", 500, 0.30),))
     frequencies = _frequencies((("VN", 2022, "C580Y", 1.0),))
+    wild = _wild_type((("VN", 2022, 0.0),))
     assert (
         anchor_phi_from_efficacy(
-            efficacy, frequencies, therapy="AL", marker_gene="pfk13", alleles={"C580Y"}
+            efficacy,
+            frequencies,
+            wild_type=wild,
+            therapy="AL",
+            marker_gene="pfk13",
+            alleles={"C580Y"},
         )
         is None
     )
@@ -482,10 +657,12 @@ def test_a_thin_anchor_is_refused_rather_than_reported() -> None:
     """Forty patients is not a failure probability, however carefully it is divided."""
     efficacy = _efficacy((("UG", 2020, "AL", 40, 0.025),))
     frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
+    wild = _wild_type((("UG", 2020, 1.0),))
     assert (
         anchor_phi_from_efficacy(
             efficacy,
             frequencies,
+            wild_type=wild,
             therapy="AL",
             marker_gene="pfk13",
             alleles={"C580Y"},
@@ -498,29 +675,65 @@ def test_a_thin_anchor_is_refused_rather_than_reported() -> None:
 def test_an_anchor_for_a_therapy_never_tested_there_is_none() -> None:
     efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02),))
     frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
+    wild = _wild_type((("UG", 2020, 1.0),))
     assert (
         anchor_phi_from_efficacy(
-            efficacy, frequencies, therapy="DHA-PPQ", marker_gene="pfk13", alleles={"C580Y"}
+            efficacy,
+            frequencies,
+            wild_type=wild,
+            therapy="DHA-PPQ",
+            marker_gene="pfk13",
+            alleles={"C580Y"},
         )
         is None
     )
 
 
-def test_the_anchor_reports_how_far_from_pure_its_surveys_were() -> None:
-    """Without this the claim cannot be checked: 2% residual resistance is not 0%."""
-    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02),))
-    frequencies = _frequencies((("UG", 2020, "C580Y", 0.018),))
+def test_the_anchor_respects_the_follow_up_it_was_asked_for() -> None:
+    """A 28-day and a 42-day failure rate are different quantities, not noise."""
+    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02), ("UG", 2020, "AL", 500, 0.20)))
+    efficacy.loc[1, "follow_up_days"] = 42
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
+    wild = _wild_type((("UG", 2020, 1.0),))
     anchor = anchor_phi_from_efficacy(
-        efficacy, frequencies, therapy="AL", marker_gene="pfk13", alleles={"C580Y"}
+        efficacy,
+        frequencies,
+        wild_type=wild,
+        therapy="AL",
+        marker_gene="pfk13",
+        alleles={"C580Y"},
+        follow_up_days=28,
     )
     assert anchor is not None
-    assert math.isclose(anchor.marker_mass_max, 0.018)
-    assert "0.018" in anchor.describe()
+    assert math.isclose(anchor.phi, 0.02)
+    assert anchor.patients == 500
+
+
+def test_no_anchor_when_the_gene_has_no_rows_at_all() -> None:
+    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02),))
+    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
+    wild = _wild_type((("UG", 2020, 1.0),))
+    assert (
+        anchor_phi_from_efficacy(
+            efficacy,
+            frequencies,
+            wild_type=wild,
+            therapy="AL",
+            marker_gene="pfcrt",
+            alleles={"K76T"},
+        )
+        is None
+    )
 
 
 def test_the_anchor_is_immutable() -> None:
     anchor = PhiAnchor(
-        phi=0.02, patients=100, arms=1, marker_mass_max=0.0, region_years=(("UG", 2020),)
+        phi=0.02,
+        patients=100,
+        arms=1,
+        marker_mass_max=0.0,
+        mutant_mass_max=0.0,
+        region_years=(("UG", 2020),),
     )
     with pytest.raises((AttributeError, TypeError)):
         anchor.phi = 0.5  # type: ignore[misc]
@@ -819,35 +1032,6 @@ def test_a_missing_sheet_is_refused(tmp_path: pathlib.Path) -> None:
         read_marker_studies(path)
 
 
-def test_the_anchor_respects_the_follow_up_it_was_asked_for() -> None:
-    """A 28-day and a 42-day failure rate are different quantities, not noise."""
-    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02), ("UG", 2020, "AL", 500, 0.20)))
-    efficacy.loc[1, "follow_up_days"] = 42
-    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
-    anchor = anchor_phi_from_efficacy(
-        efficacy,
-        frequencies,
-        therapy="AL",
-        marker_gene="pfk13",
-        alleles={"C580Y"},
-        follow_up_days=28,
-    )
-    assert anchor is not None
-    assert math.isclose(anchor.phi, 0.02)
-    assert anchor.patients == 500
-
-
-def test_no_anchor_when_the_gene_has_no_rows_at_all() -> None:
-    efficacy = _efficacy((("UG", 2020, "AL", 500, 0.02),))
-    frequencies = _frequencies((("UG", 2020, "C580Y", 0.0),))
-    assert (
-        anchor_phi_from_efficacy(
-            efficacy, frequencies, therapy="AL", marker_gene="pfcrt", alleles={"K76T"}
-        )
-        is None
-    )
-
-
 # ------------------------------------------------------------------- the real download
 
 #: Where the downloads live when they have been committed.  The tests below skip without
@@ -881,8 +1065,10 @@ def test_the_real_marker_download_reaches_the_layer_four_contract() -> None:
         declare_unobserved_absent(studies, alleles={"pfk13": {"C580Y", "R561H"}})
     )
     MarkerFrequencySchema.validate(frequencies)
-    assert (frequencies["marker_frequency"] <= 1.0).all()
+    # Not `<= 1.0`: a `clip` used to make that assertion unfalsifiable. The reader now
+    # raises on an impossible frequency, so reaching this line at all is the assertion.
     assert (frequencies["denominator"] >= 1).all()
+    assert frequencies["marker_frequency"].max() <= 1.0
 
 
 @pytest.mark.skipif(not _EFFICACY.exists(), reason="the WHO efficacy download is not committed")
@@ -915,7 +1101,9 @@ def test_the_two_downloads_pair_in_enough_places_to_be_worth_joining() -> None:
     efficacy = read_efficacy_studies(_EFFICACY)
     marker_keys = set(zip(markers["region_code"], markers["year"], strict=True))
     efficacy_keys = set(zip(efficacy["region_code"], efficacy["year_start"], strict=True))
-    assert len(marker_keys & efficacy_keys) > 200
+    # 254 at the time of writing. The bound is tight on purpose: an earlier `> 200` let a
+    # 21% regression pass unnoticed, and this is the number the contribution rests on.
+    assert len(marker_keys & efficacy_keys) >= 250
 
 
 # --------------------------------------------------------- what the outcome column holds
@@ -940,6 +1128,7 @@ def test_a_relapsing_species_is_refused_rather_than_anchored() -> None:
         anchor_phi_from_efficacy(
             efficacy,
             frequencies,
+            wild_type=_wild_type((("UG", 2020, 1.0),)),
             therapy="AL",
             marker_gene="pfk13",
             alleles={"C580Y"},

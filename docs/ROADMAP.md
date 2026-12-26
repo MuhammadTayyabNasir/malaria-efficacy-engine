@@ -61,8 +61,8 @@ The WHO Malaria Threats Map downloads arrived and are read by
 exist", and it changes one number that every earlier worked example depended on.
 
 **Now true.** 12 664 marker-frequency rows over 438 region-years. 1 714 efficacy arms.
-`phi_wild_type` **measured** at 0.0198 for artemether-lumefantrine across 23 613 patients,
-replacing the invented 0.311 — about fifteen times smaller. Sorting region-years by
+`phi_wild_type` **measured** at 0.0195 for artemether-lumefantrine across 15 315 patients,
+replacing the invented 0.311 — about sixteen times smaller. Sorting region-years by
 validated `pfk13` frequency returns the Greater Mekong Subregion unprompted.
 
 **Still not true.** The mutant-class `phi` is still assumed, so a decision assembled from
@@ -75,10 +75,10 @@ needs no adjustment and the back-test target is the day-28 PCR-corrected recrude
 `combine.py` already defines `phi` as — [`PCR_CORRECTION.md`](PCR_CORRECTION.md) has the
 evidence and the four limits that survive it.
 
-**What this unblocks next.** Phase 5's back-test now has both halves in one place: 426
-country-year-site triples carry a marker survey *and* an efficacy study. That is the
-pairing the contribution rests on, and it is pinned by a test so a future change cannot
-quietly lose it.
+**What this unblocks next.** Phase 5's back-test now has both halves in one place: **254
+country-years** carry a marker survey *and* an efficacy study, which is the join the code
+performs. That is the pairing the contribution rests on, and it is pinned by a test so a
+future change cannot quietly lose it.
 
 ## Phase 5 — Validate against what actually happened
 

@@ -969,8 +969,8 @@ originally read "PCR-correction status unresolved"):
 
 | Therapy | `phi_wild_type` | Patients | Arms |
 |---|---|---|---|
-| Artemether-lumefantrine | **0.0198** | 23 613 | 345 |
-| Artesunate-amodiaquine | **0.0166** | 12 010 | 158 |
+| Artemether-lumefantrine | **0.0195** | 15 315 | 215 |
+| Artesunate-amodiaquine | **0.0146** | 7 088 | 81 |
 
 **The resistant end is deliberately not measured.** It would need an allele near fixation,
 the therapy tested there, and enough patients followed; in this source the combination is
@@ -979,7 +979,7 @@ thin enough that any number would be an anecdote. So an assembled decision still
 Measuring one end and announcing both would be the failure D-19 was written against.
 
 **This retires an invented number.** Worked examples used `phi_wild_type = 0.311`; the
-measured value is **0.0198**, about fifteen times smaller. Every illustrative failure
+measured value is **0.0195**, about sixteen times smaller. Every illustrative failure
 probability computed before today was wrong in that direction.
 
 **Settled, 26 December 2026 — the rates are PCR-corrected.** ~~Neither WHO's glossary nor

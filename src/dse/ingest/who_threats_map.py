@@ -270,9 +270,14 @@ def survey_resolution(studies: pd.DataFrame) -> pd.DataFrame:
         total=("proportion", "sum"),
         unresolved=("genotype_kind", lambda kinds: bool((kinds == "unresolved").any())),
         compound=("mutation", lambda muts: bool(muts.astype(str).str.contains("/").any())),
+        repeated=("mutation", lambda muts: bool(muts.astype(str).duplicated().any())),
     ).reset_index()
     summary["closes"] = (summary["total"] - 1.0).abs() <= PROPORTION_CLOSURE_TOLERANCE
-    summary["is_resolved"] = summary["closes"] & ~summary["unresolved"] & ~summary["compound"]
+    # A survey that lists one allele twice has not partitioned its isolates, whatever its
+    # proportions add to, so it cannot say an allele was looked for and was absent.
+    summary["is_resolved"] = (
+        summary["closes"] & ~summary["unresolved"] & ~summary["compound"] & ~summary["repeated"]
+    )
     return summary
 
 
@@ -306,7 +311,20 @@ def declare_unobserved_absent(
         for row in resolution.itertuples(index=False)
         if bool(row.is_resolved)
     }
-    reported = {(row.ID, row.marker_gene, row.mutation) for row in studies.itertuples(index=False)}
+    # Only the *mutant* rows count as "already reported".  ``_normalise_genotype`` returns a
+    # null mutation for a wild-type row AND for a copy-number amplification, because the
+    # knowledge base grades amplifications with a null codon.  Keying on the mutation alone
+    # therefore let a survey's ``WT`` row occupy the key the amplification zero needed, so
+    # no copy-number allele was ever declared absent: 496 resolved ``pfmdr1`` and
+    # ``pfplasmepsin2-3`` surveys that found no amplification emitted nothing, Layer 4 could
+    # answer only where resistance had been found, and a country-year mixing both kinds of
+    # survey published a frequency over the wrong denominator -- VN 2019 ``pfmdr1`` as
+    # 0.0245 of 372 isolates where the evidence gives 0.0062 of 1 474, a 3.96x overstatement.
+    reported = {
+        (row.ID, row.marker_gene, row.mutation)
+        for row in studies.itertuples(index=False)
+        if row.genotype_kind == "mutant"
+    }
     context = (
         studies.drop_duplicates(subset=["ID", "marker_gene"])
         .set_index(["ID", "marker_gene"])[
@@ -359,6 +377,25 @@ def build_marker_frequencies(studies: pd.DataFrame) -> pd.DataFrame:
     if mutant.empty:
         return MarkerFrequencySchema.validate(_empty_marker_frame())
 
+    # Collapse within-survey repeats FIRST, or a survey's isolates are counted once per row
+    # rather than once.  43 surveys report the same allele twice at different proportions --
+    # UG 2023 reports ``A675V`` at 7.27% and 10.30% of the same 165 isolates -- and summing
+    # row denominators published that country-year's ``A675V`` over 8 493 isolates when 4 757
+    # were genotyped.  ``denominator`` is the column ``minimum_denominator`` is calibrated
+    # on, so inflating it defeats the guard that keeps an n=1 survey from moving a decision.
+    # The proportions are summed rather than averaged: both are what the survey reported, and
+    # discarding one would lose resistant mass.  A survey that repeats an allele usually does
+    # not close either, so ``survey_resolution`` already bars it from declaring absence.
+    per_survey = (
+        mutant.groupby(["ID", "region_code", "year", "marker_gene", "mutation"], dropna=False)
+        .agg(
+            proportion=("proportion", "sum"),
+            denominator=("denominator", "max"),
+            source=("source", "first"),
+        )
+        .reset_index()
+    )
+    mutant = per_survey
     mutant["weighted"] = mutant["proportion"].astype(float) * mutant["denominator"].astype(float)
     grouped = mutant.groupby(["region_code", "year", "marker_gene", "mutation"], dropna=False)
     out = grouped.agg(
@@ -366,13 +403,69 @@ def build_marker_frequencies(studies: pd.DataFrame) -> pd.DataFrame:
         denominator=("denominator", "sum"),
         source=("source", _summarise_sources),
     ).reset_index()
-    out["marker_frequency"] = (out["weighted"] / out["denominator"]).clip(upper=1.0)
+    out["marker_frequency"] = out["weighted"] / out["denominator"]
+    # Not clipped.  A frequency above one means the rows double-count, mix loci or come from
+    # different denominators, and ``assemble_component`` refuses exactly this with "this is a
+    # data defect and is not clipped" -- a reader that silently clipped would hand its
+    # consumer a defect dressed as a measurement.  The clip that used to sit here was in fact
+    # concealing the within-survey duplicates fixed above: with those collapsed, nothing in
+    # the real file reaches 1.0 from below, so this raise is reachable only by a new defect.
+    impossible = out[out["marker_frequency"] > 1.0]
+    if not impossible.empty:
+        worst = impossible.nlargest(1, "marker_frequency").iloc[0]
+        raise ThreatsMapError(
+            f"{worst['marker_gene']} {worst['mutation']} in {worst['region_code']} "
+            f"{int(worst['year'])} aggregates to {worst['marker_frequency']:.4f}, which is "
+            "not a frequency. The contributing surveys double-count, mix loci, or report "
+            "against different denominators."
+        )
     out["is_imputed"] = False
     out = out.drop(columns=["weighted"])
     out["year"] = out["year"].astype(int)
     out["denominator"] = out["denominator"].astype(int)
     validated: pd.DataFrame = MarkerFrequencySchema.validate(out)
     return validated
+
+
+def build_wild_type_fractions(studies: pd.DataFrame) -> pd.DataFrame:
+    """Per region, year and gene: the fraction of isolates that carried **no** mutation.
+
+    This is the quantity :func:`anchor_phi_from_efficacy` has to see, and it is not
+    recoverable from :func:`build_marker_frequencies`.  That table holds one row per
+    *graded* allele, so summing it answers "how much of this locus is an allele the
+    knowledge base grades", not "how much of it is mutant".  The two differ by every
+    ungraded codon, and in Ethiopia 2022 they differ by a factor of 190.
+
+    Reading the survey's own ``WT`` proportion instead cannot double-count and needs no
+    knowledge base, so a region-year is judged by what the survey saw rather than by what
+    the project happens to have graded.
+    """
+    wild = studies[studies["genotype_kind"] == "wild_type"].copy()
+    if wild.empty:
+        return pd.DataFrame(
+            {
+                "region_code": pd.Series(dtype="str"),
+                "year": pd.Series(dtype="int64"),
+                "marker_gene": pd.Series(dtype="str"),
+                "wild_type_fraction": pd.Series(dtype="float64"),
+                "denominator": pd.Series(dtype="int64"),
+            }
+        )
+    per_survey = (
+        wild.groupby(["ID", "region_code", "year", "marker_gene"], dropna=False)
+        .agg(proportion=("proportion", "sum"), denominator=("denominator", "max"))
+        .reset_index()
+    )
+    per_survey["weighted"] = per_survey["proportion"] * per_survey["denominator"]
+    pooled = (
+        per_survey.groupby(["region_code", "year", "marker_gene"], dropna=False)
+        .agg(weighted=("weighted", "sum"), denominator=("denominator", "sum"))
+        .reset_index()
+    )
+    pooled["wild_type_fraction"] = pooled["weighted"] / pooled["denominator"]
+    pooled["year"] = pooled["year"].astype(int)
+    pooled["denominator"] = pooled["denominator"].astype(int)
+    return pooled.drop(columns=["weighted"])
 
 
 def _summarise_sources(values: pd.Series) -> str:
@@ -507,7 +600,19 @@ class PhiAnchor:
     """Study arms pooled."""
 
     marker_mass_max: float
-    """Highest accepted-allele frequency admitted. The distance from a pure class."""
+    """Highest **accepted-allele** frequency admitted."""
+
+    mutant_mass_max: float
+    """Highest **total non-wild-type** frequency admitted, which is the real distance from
+    a pure class.
+
+    This field exists because its absence hid a defect.  ``marker_mass_max`` answers only
+    "how much of this locus was an allele the knowledge base grades", and a region-year can
+    be 43.8% mutant while 0.23% of it is graded -- Ethiopia 2022, 858 isolates, was pooled
+    into a *wild-type* estimate on exactly that reading.  The guard now runs on this number
+    and the anchor reports it, so "the mixture has one component" is a claim the caller can
+    check rather than take.
+    """
 
     region_years: tuple[tuple[str, int], ...]
     """Every place and year pooled, so the claim can be traced to its surveys."""
@@ -516,24 +621,76 @@ class PhiAnchor:
         places = ", ".join(f"{code} {year}" for code, year in self.region_years[:6])
         more = "" if len(self.region_years) <= 6 else f" and {len(self.region_years) - 6} more"
         return (
-            f"phi={self.phi:.4f} from {self.patients} patients in {self.arms} arms where the "
-            f"accepted alleles reached at most {self.marker_mass_max:.3f} ({places}{more})"
+            f"phi={self.phi:.4f} from {self.patients} patients in {self.arms} arms where at "
+            f"most {self.mutant_mass_max:.3f} of isolates carried any mutation and at most "
+            f"{self.marker_mass_max:.3f} carried an accepted allele ({places}{more})"
         )
+
+
+def _quiet_region_years(
+    frequencies: pd.DataFrame,
+    wild_type: pd.DataFrame,
+    *,
+    marker_gene: str,
+    alleles: Iterable[str | None],
+    maximum_marker_mass: float,
+    maximum_mutant_mass: float,
+) -> tuple[pd.Series, pd.Series] | None:
+    """Region-years where this locus is effectively one genotype class, and both masses.
+
+    Separated from :func:`anchor_phi_from_efficacy` because this is the part that was
+    wrong.  It used to test the accepted alleles alone, which answers "how much of this
+    locus is graded", not "how much of it is mutant"; keeping it in one named place puts
+    the two ceilings side by side where a reader can see that they differ.
+    """
+    wanted = {str(item) if item is not None else None for item in alleles}
+    here = frequencies[frequencies["marker_gene"] == marker_gene]
+    here = here[here["mutation"].where(here["mutation"].notna(), None).isin(wanted)]
+    if here.empty:
+        return None
+    mass = here.groupby(["region_code", "year"])["marker_frequency"].sum()
+    accepted_quiet = mass[mass <= maximum_marker_mass]
+    if accepted_quiet.empty or wild_type.empty or "marker_gene" not in wild_type.columns:
+        return None
+
+    gene_wild = wild_type[wild_type["marker_gene"] == marker_gene]
+    mutant_mass = (1.0 - gene_wild.set_index(["region_code", "year"])["wild_type_fraction"]).rename(
+        "mutant_mass"
+    )
+    # A region-year with no wild-type row cannot show that it is quiet, so it is excluded
+    # rather than assumed quiet -- the whole failure mode this guard exists for.
+    quiet = accepted_quiet[
+        accepted_quiet.index.isin(mutant_mass[mutant_mass <= maximum_mutant_mass].index)
+    ]
+    if quiet.empty:
+        return None
+    return quiet, mutant_mass
 
 
 def anchor_phi_from_efficacy(
     efficacy: pd.DataFrame,
     frequencies: pd.DataFrame,
     *,
+    wild_type: pd.DataFrame,
     therapy: str,
     marker_gene: str,
     alleles: Iterable[str | None],
+    maximum_mutant_mass: float = 0.02,
     maximum_marker_mass: float = 0.02,
     minimum_patients: int = 50,
     follow_up_days: int | None = None,
     species: str = "P. falciparum",
 ) -> PhiAnchor | None:
     """Measure ``phi`` for the wild-type class where resistance is effectively absent.
+
+    ``wild_type`` is required, from :func:`build_wild_type_fractions`, and is not a
+    convenience.  The claim this function makes is that the mixture has one component, and
+    the only way to check that is the survey's own wild-type proportion.  An earlier version
+    checked ``frequencies`` alone -- the *graded* alleles -- and so admitted Ethiopia 2022,
+    where 43.8% of 858 isolates carried a ``pfk13`` mutation but only 0.23% carried a
+    validated one, into a wild-type estimate.  Both ceilings are applied, and both are
+    reported, because they answer different questions and the looser one is the one that
+    matters.
 
     Restricted on purpose to the wild-type end.  The resistant end would need region-years
     where an accepted allele is near fixation *and* the therapy was tested, and the
@@ -555,15 +712,17 @@ def anchor_phi_from_efficacy(
             f"this species is not the probability that the drug failed. phi cannot be "
             f"anchored on it. See docs/PCR_CORRECTION.md section 6.1."
         )
-    wanted = {str(item) if item is not None else None for item in alleles}
-    here = frequencies[frequencies["marker_gene"] == marker_gene]
-    here = here[here["mutation"].where(here["mutation"].notna(), None).isin(wanted)]
-    if here.empty:
+    found = _quiet_region_years(
+        frequencies,
+        wild_type,
+        marker_gene=marker_gene,
+        alleles=alleles,
+        maximum_marker_mass=maximum_marker_mass,
+        maximum_mutant_mass=maximum_mutant_mass,
+    )
+    if found is None:
         return None
-    mass = here.groupby(["region_code", "year"])["marker_frequency"].sum()
-    quiet = mass[mass <= maximum_marker_mass]
-    if quiet.empty:
-        return None
+    quiet, mutant_mass = found
 
     arms = efficacy[(efficacy["therapy"] == therapy) & (efficacy["species"] == species)]
     if follow_up_days is not None:
@@ -600,5 +759,6 @@ def anchor_phi_from_efficacy(
         patients=patients,
         arms=len(arms),
         marker_mass_max=float(quiet.loc[list(used)].max()) if used else 0.0,
+        mutant_mass_max=float(mutant_mass.loc[list(used)].max()) if used else 0.0,
         region_years=tuple(used),
     )

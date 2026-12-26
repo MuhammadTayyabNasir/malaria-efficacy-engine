@@ -53,8 +53,8 @@ The last two are not a source gap. They are the linkage-equilibrium refusal that
 `assemble.py` was written to make, and haplotype frequencies — not more surveys — are what
 would lift it.
 
-**62.3 % of observed `pfk13` mutant rows carry an allele the knowledge base grades**
-(23 of its 25 alleles are seen; `E252Q` and `N537D` never appear). The remaining 37.7 %
+**63.4 % of observed `pfk13` mutant rows carry an allele the knowledge base grades**
+(23 of its 25 alleles are seen; `E252Q` and `N537D` never appear). The remaining 36.6 %
 are ungraded codons, compound genotypes such as `A675V/C469Y`, and the labels `unspecified`
 and `others`.
 
@@ -108,17 +108,27 @@ The two coincide where the mixture is not mixed. Where an accepted allele's freq
 near zero, the observed failure rate **is** the wild-type `phi`, with no model in between.
 That is the only inference `anchor_phi_from_efficacy` draws:
 
-| Therapy | `phi_wild_type` | Patients | Arms | Max residual resistance |
+| Therapy | `phi_wild_type` | Patients | Arms | Max mutant fraction |
 |---|---|---|---|---|
-| Artemether-lumefantrine | **0.0198** | 23 613 | 345 | 0.020 |
-| Artesunate-amodiaquine | **0.0166** | 12 010 | 158 | 0.009 |
-| Dihydroartemisinin-piperaquine | 0.0110 | 89 | 1 | 0.002 |
+| Artemether-lumefantrine | **0.0195** | 15 315 | 215 | 0.020 |
+| Artesunate-amodiaquine | **0.0146** | 7 088 | 81 | 0.018 |
 
-The third rests on one arm and should not be used; it is shown because hiding it would
-make the first two look like a rule rather than a result.
+> **Corrected 26 December 2026, after an independent review.** The first published figures
+> were 0.0198 from 23 613 patients and 0.0166 from 12 010, and a third row for
+> dihydroartemisinin-piperaquine that could not be reproduced and has been withdrawn. The
+> estimates themselves barely moved; the guard behind them did. The anchor used to admit a
+> region-year on the frequency of the *graded* alleles alone, so Ethiopia 2022 entered a
+> **wild-type** estimate with 43.8 % of its 858 isolates carrying a `pfk13` mutation,
+> because only 0.23 % of them carried a validated one. "The mixture has one component" was
+> therefore an unchecked claim. The guard now runs on the survey's own wild-type
+> proportion, which is the quantity the claim is about, and the anchor reports both
+> ceilings. The smaller sample is the cost, and it is the right cost.
+
+The arms that qualify are fewer than before because a region-year must now be quiet in
+every genotype class, not merely in the graded ones.
 
 **This retires an invented number.** The worked examples in the test suite used
-`phi_wild_type = 0.311`. The measured value is **0.0198** — roughly **fifteen times
+`phi_wild_type = 0.311`. The measured value is **0.0195** — roughly **sixteen times
 smaller**. Every illustrative failure probability computed before today was wrong in that
 direction, and `FAILURE_RESPONSE_CURVE.md` §6 should be read with that in mind.
 
@@ -140,7 +150,7 @@ still reports `phi_source = assumed` for its mutant class, and
 > uncorrected ones. [`PCR_CORRECTION.md`](PCR_CORRECTION.md) is the evidence, source by
 > source, with the four limits that survive it.
 >
-> So `phi_wild_type = 0.0198` needs no adjustment and nothing stated elsewhere in this
+> So `phi_wild_type` needs no adjustment for PCR correction and nothing stated elsewhere in this
 > repository has to be re-stated. It is a day-28 PCR-corrected per-protocol failure rate,
 > which is what `combine.py` already defines `phi` as and what §9 of
 > [`FAILURE_RESPONSE_CURVE.md`](FAILURE_RESPONSE_CURVE.md) requires of the back-test
@@ -182,8 +192,11 @@ Neither has been done. It is the first thing to do before any back-test number i
 `MarkerFrequencySchema`. 1 714 efficacy arms validating against `TreatmentEfficacySchema`.
 A measured `phi_wild_type` for two therapies, now known to be PCR-corrected. 75 tests.
 
-**Does not.** The back-test itself — pairing is proven (**426** country-year-site triples
-carry both kinds of study) but nothing yet predicts and compares. A resistant-end `phi`. A
+**Does not.** The back-test itself. Pairing is proven: **254 country-years** carry both a
+marker survey and an efficacy study, which is the join the code actually performs. (437
+country-year-*site* triples also coincide, but **nothing in the code joins on site**, and an
+earlier draft of this document quoted that larger number as though something did.) Nothing
+yet predicts and compares. A resistant-end `phi`. A
 region-code mapping from ISO2 to the environmental ingester's geography — and `ISO2` is not
 always ISO 3166-1 here: some Tanzanian rows carry `TA` and others `TZ`, so a mapping built
 on it would split one country in two ([`PCR_CORRECTION.md`](PCR_CORRECTION.md) §7). Any
