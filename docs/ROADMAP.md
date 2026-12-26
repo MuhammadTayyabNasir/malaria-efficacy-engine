@@ -53,6 +53,31 @@ exercised without new plumbing.
 **Why first:** it is the supervisor's actual question, and it is cheap because the
 machinery exists.
 
+## Layer 3 has measured contents — 26 December 2026
+
+The WHO Malaria Threats Map downloads arrived and are read by
+`dse.ingest.who_threats_map`. This closes the blocker that
+[`ARCHITECTURE_LAYERS.md`](ARCHITECTURE_LAYERS.md) §5 recorded as "no marker-frequency rows
+exist", and it changes one number that every earlier worked example depended on.
+
+**Now true.** 12 664 marker-frequency rows over 438 region-years. 1 714 efficacy arms.
+`phi_wild_type` **measured** at 0.0198 for artemether-lumefantrine across 23 613 patients,
+replacing the invented 0.311 — about fifteen times smaller. Sorting region-years by
+validated `pfk13` frequency returns the Greater Mekong Subregion unprompted.
+
+**Still not true.** The mutant-class `phi` is still assumed, so a decision assembled from
+this data is still refused by `require_clinical_phi`, correctly. Only the artemisinins and
+mefloquine reach a measured frequency at all — the source publishes four marker types, and
+`pfdhfr`, `pfdhps`, `pfcytb` and `pfmdr1` point mutations are not among them. And whether
+the failure rates are PCR-corrected **is not stated by the source**, which changes what
+every number above means; [`WHO_THREATS_MAP.md`](WHO_THREATS_MAP.md) §6 says how to settle
+it, and it is the first thing to do before quoting a back-test figure.
+
+**What this unblocks next.** Phase 5's back-test now has both halves in one place: 426
+country-year-site triples carry a marker survey *and* an efficacy study. That is the
+pairing the contribution rests on, and it is pinned by a test so a future change cannot
+quietly lose it.
+
 ## Phase 5 — Validate against what actually happened
 
 Full design in [`docs/VALIDATION_DESIGN.md`](VALIDATION_DESIGN.md). Train on data

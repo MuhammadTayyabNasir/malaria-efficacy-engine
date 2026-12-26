@@ -898,3 +898,92 @@ alias.
 itself demand. Or any change that makes the paths reachable: loading a LightGBM model this
 project did not train, or importing `PIL`. Both are worth treating as reasons to revisit this
 entry rather than as ordinary changes.
+
+## D-24 — Absence is a claim, so only a survey that resolved may make it
+
+**Date:** 26 December 2026
+**Status:** accepted
+**Builds on:** D-18 (Layer 4 withholds rather than letting ignorance read as good news), D-22
+
+**Context.** The WHO marker download gives genotype proportions per survey.
+`assemble_component` refuses when an accepted allele has no frequency row, and says what
+would fix it: *"Supply an explicit zero with its denominator if that is what the survey
+found."* For most surveys that is exactly what happened — a `pfk13` survey reporting `WT`
+95.8 % and `Y493C` 4.2 % has accounted for all 24 isolates, so `C580Y` was looked for and
+was not there. Without those zeros, almost nothing assembles. With them applied
+indiscriminately, the refusal that Layer 4 exists for is defeated in a single line.
+
+**Decision.** Filling an unreported allele with zero is a **separate, opt-in function**
+(`declare_unobserved_absent`), never part of reading, and it applies only to a survey that
+**resolved**: no `unspecified`/`others` label, proportions closing to 100 % within 0.6
+percentage points, and no compound genotype. 2 829 of 2 983 surveys qualify. The other 154
+contribute only what they reported, and the refusal downstream stands.
+
+Three sub-decisions follow from the same principle:
+
+1. **`unspecified` and `others` are not alleles.** They are the survey declining to name
+   the rest. Treating them as a genotype class would let a row that exists *because* the
+   genotype was undetermined license claims of absence for every allele it never named.
+2. **A compound genotype such as `A675V/C469Y` unresolves its survey.** Splitting it across
+   both alleles double-counts the same parasites; dropping it loses resistant mass and
+   makes the drug look better than the survey found it. Neither is safe, so the survey
+   stops supporting absence.
+3. **A denominator is pooled only across surveys that could have reported the allele.** A
+   survey that resolved and found nothing *does* dilute the frequency; one that never
+   looked does not. Both directions are pinned by tests with hand-computed numbers,
+   because the second is the one that silently shrinks a real frequency towards zero.
+
+**Why not simply require every survey to be complete.** That would discard 154 real
+surveys including some of the largest, and would be a different kind of dishonesty — using
+only the data that suits the method. They are read; they just cannot speak to absence.
+
+**Verification.** `tests/boundary/test_who_threats_map.py`, 62 tests. The behaviour that
+matters most is `test_an_unresolved_survey_declares_nothing_absent` and
+`test_an_allele_only_one_survey_could_report_keeps_only_that_surveys_isolates`.
+
+## D-25 — Half of `phi` is now measured, and the other half is still assumed and says so
+
+**Date:** 26 December 2026
+**Status:** accepted
+**Builds on:** D-19 (a failure probability must say where it came from), D-20
+
+**Context.** D-19 made `phi` carry a `PhiSource` with no default, so an unlabelled failure
+probability is refused at construction. Until today every `phi` in the project was
+`ASSUMED`, because D-20 established that Layer 1's in-vitro output cannot reach one and
+`EC50_CALIBRATION.md` showed the conversion cannot be built. The therapeutic efficacy
+download is the first clinical outcome data the project has held.
+
+**The trap it arrives with.** `phi` is failure probability *given a genotype class*. An
+efficacy study measures failure in a mixed population, which is `sum_k pi_k * phi_k`.
+Reading `TREATMENT_FAILURE_PP` into `phi_marker` would assume every patient carried the
+resistant allele, and would have been an easy, invisible error producing plausible numbers.
+
+**Decision.** One inference is drawn from efficacy data and no other: **where an accepted
+allele's frequency is near zero, the observed population failure rate is the wild-type
+`phi`**, because the mixture has one component. `anchor_phi_from_efficacy` implements only
+that, reports the residual resistance it tolerated, the patients and the region-years, and
+returns `None` rather than a number it cannot qualify.
+
+Measured, PCR-correction status unresolved (see below):
+
+| Therapy | `phi_wild_type` | Patients | Arms |
+|---|---|---|---|
+| Artemether-lumefantrine | **0.0198** | 23 613 | 345 |
+| Artesunate-amodiaquine | **0.0166** | 12 010 | 158 |
+
+**The resistant end is deliberately not measured.** It would need an allele near fixation,
+the therapy tested there, and enough patients followed; in this source the combination is
+thin enough that any number would be an anecdote. So an assembled decision still carries
+`phi_source = assumed` for its mutant class and `require_clinical_phi` still refuses it.
+Measuring one end and announcing both would be the failure D-19 was written against.
+
+**This retires an invented number.** Worked examples used `phi_wild_type = 0.311`; the
+measured value is **0.0198**, about fifteen times smaller. Every illustrative failure
+probability computed before today was wrong in that direction.
+
+**Open, and it changes what the number means.** Neither WHO's glossary nor the download
+states whether these rates are **PCR-corrected**. Uncorrected rates count new infections as
+failures and run high — 50.6–98.7 % against 93.5–100 % for the same Niger patients. Until
+it is settled, no figure from this column may be reported as a PCR-corrected failure rate,
+and the back-test must state which it assumed. `WHO_THREATS_MAP.md` §6 records how to
+settle it.

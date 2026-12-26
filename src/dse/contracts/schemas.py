@@ -85,6 +85,13 @@ corrupt input, not to express chemistry.
 EPI_YEAR_MIN: int = 2000
 EPI_YEAR_MAX: int = 2100
 
+#: Earliest year a *marker* survey may report.  Deliberately below :data:`EPI_YEAR_MIN`:
+#: that floor was chosen for the GHO incidence series, which begins in 2000, but the WHO
+#: Malaria Threats Map molecular-marker database reaches back to 1993.  Four surveys fall
+#: in the gap (1993, 1993, 1998, 1999).  Reusing the epidemiology floor here would reject
+#: them at validation, which is a schema deciding what history happened.
+MARKER_YEAR_MIN: int = 1990
+
 
 class ActivityLabel(int, Enum):
     """Binary efficacy label."""
@@ -311,7 +318,7 @@ class MarkerFrequencySchema(pa.DataFrameModel):
     """
 
     region_code: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2, "max_value": 8})
-    year: Series[int] = pa.Field(ge=EPI_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
+    year: Series[int] = pa.Field(ge=MARKER_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
     #: Gene symbol as the mechanism knowledge base spells it, e.g. ``pfk13``.
     marker_gene: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2})
     #: Allele as the knowledge base spells it, e.g. ``C580Y``.  Nullable for markers that
@@ -329,6 +336,71 @@ class MarkerFrequencySchema(pa.DataFrameModel):
         strict = "filter"
         coerce = True
         unique = ["region_code", "year", "marker_gene", "mutation"]
+
+
+class TreatmentEfficacySchema(pa.DataFrameModel):
+    r"""What actually happened: one row per therapeutic efficacy study arm.
+
+    This is the only table in the project that records a *clinical outcome*.  Everything
+    else is a property of a molecule, a gene or a place; this is a count of patients whose
+    treatment did not work.  It therefore has two jobs that must not be confused.
+
+    **It is the validation target.**  Layer 4 predicts a failure probability for a therapy
+    in a region and a year.  ``treatment_failure`` is the measured one.  Comparing them is
+    the back-test the contribution stands or falls on, and nothing else in the repository
+    can play that role.
+
+    **It is not ``phi``.**  ``phi`` in :mod:`dse.decision.combine` is failure probability
+    *given a genotype class*.  This column is failure in the whole study population, which
+    is :math:`\sum_k \pi_k \phi_k` -- the mixture, not a component of it.  Reading it
+    straight into ``phi_marker`` would assume every patient carried the resistant allele.
+    The one place the two coincide is a survey where a class's frequency is zero or one,
+    and :func:`dse.ingest.who_threats_map.anchor_phi_from_efficacy` is the only code
+    allowed to make that step, under conditions it states.
+
+    **Whether these are PCR-corrected is not stated by the source.**  WHO's own glossary
+    for this download says only "Percentage of patients with treatment failure".  The
+    distinction matters: an uncorrected rate counts new infections as failures and so runs
+    high -- the Niger 2022 study in ``docs/FAILURE_RESPONSE_CURVE.md`` reports 50.6-98.7%
+    uncorrected against 93.5-100% corrected for the same patients.  Until the source says
+    which it is, no number derived from this column may be reported as a PCR-corrected
+    failure rate.  ``docs/WHO_THREATS_MAP.md`` records the question and how to settle it.
+
+    ``treatment_failure`` is the per-protocol percentage; ``treatment_failure_km`` is the
+    Kaplan-Meier estimate at the end of follow-up.  Both are kept because they answer
+    different questions and disagree in the data, and choosing one silently would hide
+    that.  Frequencies are fractions here, not percentages, to match every other schema.
+    """
+
+    #: WHO Malaria Threats Map study identifier.  Not unique across arms of one study.
+    study_id: Series[int] = pa.Field(ge=1, nullable=False)
+    region_code: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2, "max_value": 8})
+    #: Administrative level 2, where the source gives one.
+    admin2: Series[str] = pa.Field(nullable=True)
+    site_name: Series[str] = pa.Field(nullable=True)
+    latitude: Series[float] = pa.Field(ge=-90.0, le=90.0, nullable=True)
+    longitude: Series[float] = pa.Field(ge=-180.0, le=180.0, nullable=True)
+    year_start: Series[int] = pa.Field(ge=MARKER_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
+    year_end: Series[int] = pa.Field(ge=MARKER_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
+    #: Therapy as the source spells it, e.g. ``Artemether-lumefantrine``.  Components are
+    #: split out by :func:`dse.ingest.who_threats_map.therapy_components`, never here.
+    therapy: Series[str] = pa.Field(nullable=False, str_length={"min_value": 3})
+    species: Series[str] = pa.Field(nullable=False, str_length={"min_value": 3})
+    #: Patients who completed follow-up: not lost, not withdrawn.
+    sample_size: Series[int] = pa.Field(ge=1, nullable=False)
+    follow_up_days: Series[int] = pa.Field(ge=1, le=120, nullable=False)
+    #: Fraction still parasite-positive on day 3.  A clearance marker, not a failure.
+    positive_day_3: Series[float] = pa.Field(ge=0.0, le=1.0, nullable=True)
+    #: Per-protocol fraction of patients whose treatment failed.
+    treatment_failure: Series[float] = pa.Field(ge=0.0, le=1.0, nullable=False)
+    #: Kaplan-Meier estimate of the same quantity at the end of follow-up.
+    treatment_failure_km: Series[float] = pa.Field(ge=0.0, le=1.0, nullable=True)
+    source: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2})
+    citation_url: Series[str] = pa.Field(nullable=True)
+
+    class Config:
+        strict = "filter"
+        coerce = True
 
 
 class JoinedDatasetSchema(pa.DataFrameModel):
@@ -696,6 +768,7 @@ __all__ = [
     "DEFAULT_ACTIVITY_THRESHOLD",
     "EPI_YEAR_MAX",
     "EPI_YEAR_MIN",
+    "MARKER_YEAR_MIN",
     "MW_MAX",
     "MW_MIN",
     "PCHEMBL_MAX",
@@ -727,4 +800,5 @@ __all__ = [
     "ProductionTiming",
     "RawBioactivitySchema",
     "SafetyLabel",
+    "TreatmentEfficacySchema",
 ]
