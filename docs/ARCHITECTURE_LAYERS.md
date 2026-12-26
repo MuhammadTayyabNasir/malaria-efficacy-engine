@@ -256,7 +256,9 @@ kind of overstatement this document exists to remove.
 | Gap | Status |
 |---|---|
 | ~~**Layer 3 is unwired**~~ | **Addressed 23 December 2026 — and the premise was wrong.** Layer 3 attaches to Layer 4, not to the pipeline, so there was never a plugin to register. What was missing was a *shape*: `EpidemiologySchema`'s single `resistance_fraction` cannot answer for two genes at once. `MarkerFrequencySchema` and `dse.decision.assemble` close it. See [`LAYER3_WIRING.md`](LAYER3_WIRING.md). |
-| **No marker-frequency rows exist** | The shape is defined and tested; the rows need the WHO Malaria Threats Map download, whose personal-details and terms-acceptance steps are the project owner's. Until then every caller supplies its own. |
+| ~~**No marker-frequency rows exist**~~ | **Closed 26 December 2026.** The WHO Malaria Threats Map downloads arrived and `dse.ingest.who_threats_map` turns them into 12 664 rows over 438 region-years. What they reach, and the four marker types that bound it, are in [`WHO_THREATS_MAP.md`](WHO_THREATS_MAP.md). |
+| **Only two drugs reach a measured frequency** | The source publishes `pfk13`, `pfcrt` K76T and two amplifications, and nothing else. So artemisinin and mefloquine assemble on real data; sulfadoxine, pyrimethamine, lumefantrine and atovaquone have no published marker here at all. This is a gap in the source, unlike the row below. |
+| **The mutant-class `phi` is still assumed** | `phi_wild_type` is now clinical (0.0198 for artemether-lumefantrine, 23 613 patients). The resistant end needs an allele near fixation *and* the therapy tested *and* enough patients, which this source does not supply, so `require_clinical_phi` still refuses an assembled therapy. See D-25. |
 | **No partner drug assembles** | WHO grades lumefantrine's and amodiaquine's markers `yet_to_be_validated`, and chloroquine and piperaquine are exposed to two genes each. So an ACT cannot be assembled as a pair from curated evidence; artemisinin's half can. Sulfadoxine–pyrimethamine is the one real combination that assembles whole. |
 | **Region-code → geography mapping** | Absent. Blocks `environment.py`, separately from the above. Route verified: MAP's open admin-0 WFS. |
 | **No serving layer** | `PredictionResponse` is declared in `contracts/schemas.py` and exercised by two test modules, and **nothing in `src/` constructs it**. |
@@ -278,6 +280,7 @@ kind of overstatement this document exists to remove.
 | The engine contains no disease | `pytest tests/boundary/test_pipeline_config.py` |
 | Layer 3 still does not touch the pipeline | `grep -rn 'who_gho\|environment' src/dse/pipeline/` returns nothing |
 | Layer 3 reaches Layer 4 | `pytest tests/boundary/test_decision_assembly.py` — 27 tests against the real knowledge base |
+| Layer 3 has real contents | `pytest tests/boundary/test_who_threats_map.py` — 62 tests; the last three read WHO's own files |
 | Nothing constructs `PredictionResponse` | `grep -rn 'PredictionResponse(' --include=*.py src/` returns only its definition |
 | The `EC50` verdict | `docs/EC50_CALIBRATION.md`, including its list of sources that could not be read |
 | The decision arithmetic | `docs/FAILURE_RESPONSE_CURVE.md` §3 |

@@ -161,9 +161,23 @@ resistance*, which contains four datasets:
 
 **Data periods: 1993–2026**, filterable by location, last updated 10 December 2026.
 
+> **Correction, 26 December 2026 — that range belongs to one of the two datasets.**
+> Both downloads are now in hand and were measured rather than read off the filter. The
+> **marker** database runs 1993–2024; the **therapeutic efficacy** database runs
+> **2010–2025**. The lookback-window question below can therefore be answered from
+> markers over thirty years, but from clinical outcomes over only fifteen — and the
+> back-test needs the outcomes. Three paragraphs down, "thirty-three years is far more
+> than the temporal design needs" is true of `pi` and overstated for `phi`. What the files
+> actually contain is in [`WHO_THREATS_MAP.md`](WHO_THREATS_MAP.md).
+
 Thirty-three years is far more than the temporal design needs, and it means the
 lookback-window question — one month, one year, five, ten — can actually be answered
 from data rather than argued about.
+
+**The barrier was procedural, not technical, and it is now cleared.** The downloads were
+completed by the project owner on 26 December 2026 and are read by
+`dse.ingest.who_threats_map`. The paragraph below stands as the record of why it had to be
+them and not Claude.
 
 **The one barrier is procedural, not technical.** The download is a three-step dialogue:
 select data, enter personal details, accept terms and conditions. Steps two and three
