@@ -24,12 +24,18 @@ OUT = Path("/kaggle/working")
 INPUT = Path("/kaggle/input")
 PULL = "chembl_pf_raw_with_censored.parquet"
 REPO = "https://github.com/MuhammadTayyabNasir/malaria-efficacy-engine.git"
-REVISION = "c4161ed86759c529c221f3dd9d8e0e52ba5555ff"
+REVISION = "eba7df237a0bbdb33ad36915abb1c9057fbb5e13"
 THRESHOLD = 6.0
 FRACTIONS = (0.8, 0.1, 0.1)
 SEED = 42
 N_BOOTSTRAP = 10_000
 ALPHA = 0.05
+# Fewest clusters for which a two-sided ALPHA percentile interval is identified: a
+# cluster bootstrap over k clusters has C(2k-1, k) distinct resamples, and the finest
+# tail probability it can express is the reciprocal of that. Computed here rather than
+# imported because RESULTS is built before the library is installed; checked against
+# dse.eval.minimum_clusters once it is.
+MIN_CLUSTERS = next(k for k in range(1, 64) if math.comb(2 * k - 1, k) >= 2 / ALPHA)
 EARLY_FRACTIONS = (0.01, 0.05)
 BEDROC_ALPHA = 20.0
 REPLICATE_SD = 0.4533
@@ -129,13 +135,25 @@ RESULTS = {
         "hyperparameter_selection": "Fixed before splitting; no fold used.",
         "model_selection": "All four baselines declared before splitting; no fold used.",
         "assay_provenance": (
-            "The clean table assigns one primary assay ID per molecule. Grouping, held-out "
-            "assay counts and bootstrap clustering use these IDs."
+            "The clean table records every assay each molecule was seen in (assay_ids). "
+            "Grouping, held-out assay counts and bootstrap clustering use the connected "
+            "components of the compound-assay graph built from those sets. Earlier runs "
+            "used one modal primary_assay_id per molecule; those grouped-split figures "
+            "were not assay-disjoint and are withdrawn (docs/AUDIT_FINDINGS.md)."
         ),
         "bootstrap": {
             "draws": N_BOOTSTRAP,
             "confidence_level": 1 - ALPHA,
-            "cluster_id": "primary_assay_id",
+            "minimum_clusters": MIN_CLUSTERS,
+            "interval_suppression_rule": (
+                "A cluster bootstrap over k clusters has C(2k-1, k) distinct resamples; "
+                "below 2/alpha of them the requested quantile is not identified, so the "
+                "interval is omitted and interval_suppressed says why. The point estimate "
+                "is still reported. This is what the screen regime now returns: its whole "
+                "assay footprint collapses to one component, and one cluster makes every "
+                "draw identical."
+            ),
+            "cluster_id": "assay_component (connected components of assay_ids)",
             "method": "Unstratified whole-assay percentile bootstrap; single-class draws skipped.",
         },
         "replicate_sd_pchembl": REPLICATE_SD,
@@ -201,6 +219,7 @@ from sklearn.linear_model import LogisticRegression  # noqa: E402
 from sklearn.metrics import confusion_matrix, roc_curve  # noqa: E402
 from threadpoolctl import threadpool_limits  # noqa: E402
 
+from dse.contracts.assays import ASSAY_SET_COLUMN, decode_assay_set  # noqa: E402
 from dse.contracts.schemas import RawBioactivitySchema  # noqa: E402
 from dse.eval import metrics  # noqa: E402
 from dse.features.descriptors import describe_feature_block, featurise  # noqa: E402
@@ -213,6 +232,9 @@ from dse.splits.grouped import (  # noqa: E402
     grouped_split,
 )
 from dse.splits.scaffold import group_by_scaffold, scaffold_split  # noqa: E402
+
+if metrics.minimum_clusters(ALPHA) != MIN_CLUSTERS:
+    raise SystemExit("Interval identifiability floor disagrees with the library")
 
 FEATURE_SCHEMA = describe_feature_block(bits=FP_BITS, radius=FP_RADIUS)
 if FEATURE_SCHEMA["n_features"] != N_FEATURES:
@@ -292,11 +314,12 @@ def make_model(name: str):
     return constructors[name](**options)
 
 
-def make_split(protocol: str, scaffolds: list[str], assays: pd.Series):
+def make_split(protocol: str, scaffolds: list[str], footprints: pd.Series):
+    """``footprints`` is the full assay set per molecule, never one modal identifier."""
     if protocol in ("random", "scaffold"):
         return scaffold_split(scaffolds, fractions=FRACTIONS, strategy=protocol, seed=SEED)
     groups = assay_components(
-        assays, extra_keys=scaffolds if protocol == "scaffold_assay_group" else None
+        footprints, extra_keys=scaffolds if protocol == "scaffold_assay_group" else None
     )
     return grouped_split(groups, fractions=FRACTIONS, seed=SEED, strategy=protocol)
 
@@ -480,6 +503,7 @@ def final_report(
                 "upper": None,
                 "n_usable": 0,
                 "n_clusters": int(np.unique(assays).size),
+                "interval_suppressed": "The test fold holds a single class.",
             }
             for name in ("average_precision", "roc_auc")
         }
@@ -523,28 +547,52 @@ def paired_leakage_gap(first: tuple, second: tuple) -> dict:
         if not y1.any() or y1.all() or not y2.any() or y2.all():
             continue
         draws.append(stats(y1, first[1][indices[0]]) - stats(y2, second[1][indices[1]]))
-    bounds = np.quantile(draws, [ALPHA / 2, 1 - ALPHA / 2], axis=0) if draws else None
+    # Same identifiability floor the library enforces: below it the requested quantile
+    # does not exist, so the gap is reported as a point estimate with no interval rather
+    # than as a spuriously tight one. This path has its own resampling loop and so needs
+    # its own check -- it does not go through metrics.bootstrap_ci.
+    floor = MIN_CLUSTERS
+    suppressed = (
+        None
+        if len(assays) >= floor
+        else (
+            f"{len(assays)} clusters cannot identify an alpha={ALPHA} interval; "
+            f"{floor} are needed. The point estimate stands."
+        )
+    )
+    usable = bool(draws) and suppressed is None
+    bounds = np.quantile(draws, [ALPHA / 2, 1 - ALPHA / 2], axis=0) if usable else None
     return {
         name: {
             "estimate": float(estimate[i]),
-            "lower": float(bounds[0, i]) if draws else None,
-            "upper": float(bounds[1, i]) if draws else None,
+            "lower": float(bounds[0, i]) if usable else None,
+            "upper": float(bounds[1, i]) if usable else None,
             "n_clusters": len(assays),
             "n_usable": len(draws),
+            "interval_suppressed": (
+                suppressed if suppressed else (None if draws else "No usable paired draw.")
+            ),
         }
         for i, name in enumerate(("roc_auc", "ap_over_prevalence"))
     }
 
 
-def test_geometry(scaffolds: list[str], assays: pd.Series, labels: np.ndarray, test: np.ndarray):
+def test_geometry(
+    scaffolds: list[str], footprints: pd.Series, labels: np.ndarray, test: np.ndarray
+):
     held_out = [scaffolds[i] for i in test]
+    # Distinct assays in the held-out fold, counted over the union of the footprints
+    # rather than over one identifier per molecule, which undercounts.
+    held_out_assays: set[str] = set()
+    for value in footprints.iloc[test]:
+        held_out_assays.update(decode_assay_set(value))
     return {
         "n_molecules": len(test),
         "n_scaffolds": len(
             {scaffold for scaffold in held_out if scaffold and not scaffold.startswith("__")}
         ),
         "n_acyclic_molecules": held_out.count(""),
-        "n_assays": int(assays.iloc[test].nunique()),
+        "n_assays": len(held_out_assays),
         "prevalence": float(labels[test].mean()),
     }
 
@@ -571,9 +619,17 @@ def run_protocol(
 ) -> None:
     prefix = f"{task}/{protocol}"
     labels = clean["activity_label"].to_numpy(dtype=int)
-    primary_assays = clean["primary_assay_id"].replace("", None)
-    # If provenance is missing, keep those test rows in a single conservative cluster.
-    assays = primary_assays.fillna("__missing_assay__").to_numpy(dtype=str)
+    # The FULL assay footprint, not one modal identifier per molecule. Grouping on the
+    # mode makes compounds that share a non-modal assay look unrelated, so that assay
+    # straddles the fold boundary while group_overlap still reports zero. See
+    # docs/AUDIT_FINDINGS.md; this script is what produced the figures that defect
+    # invalidated.
+    footprints = clean[ASSAY_SET_COLUMN].replace("", None)
+    # Bootstrap clusters are the connected components of the compound-assay graph: the
+    # same indivisible unit the grouped split places atomically. A molecule with no
+    # recorded provenance becomes its own component, matching the library's documented
+    # choice -- it shares provenance with nothing, so it constrains nothing.
+    assays = assay_components(footprints)
     potency = clean["pchembl_value"].to_numpy(dtype=float)
     report = {
         "role": PROTOCOLS[protocol],
@@ -589,7 +645,7 @@ def run_protocol(
         )
     with stage(f"{prefix}/split"):
         try:
-            split = make_split(protocol, scaffolds, primary_assays)
+            split = make_split(protocol, scaffolds, footprints)
         except InfeasibleGroupingError as exc:
             report.update(status="infeasible", reason=str(exc))
             log.warning("%s INFEASIBLE: %s", prefix, exc)
@@ -607,8 +663,8 @@ def run_protocol(
             "degenerate": split.grouping_is_degenerate,
         }
     if len(test):
-        report["held_out"] = test_geometry(scaffolds, primary_assays, labels, test)
-        report["held_out"]["n_missing_primary_assay"] = int(primary_assays.iloc[test].isna().sum())
+        report["held_out"] = test_geometry(scaffolds, footprints, labels, test)
+        report["held_out"]["n_missing_assay_provenance"] = int(footprints.iloc[test].isna().sum())
     if min(split.sizes) == 0 or any(np.unique(labels[fold]).size < 2 for fold in (train, valid)):
         report.update(status="infeasible", reason="Empty fold or single-class training/validation.")
         log.warning("%s INFEASIBLE: %s", prefix, report["reason"])

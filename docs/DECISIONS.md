@@ -247,3 +247,654 @@ already covers geographically-resolved drug prioritisation. The novelty claim is
 **unverified** and is not to be asserted before it is checked.
 
 Full design in [`EPIDEMIOLOGY_JOIN.md`](EPIDEMIOLOGY_JOIN.md).
+
+## D-13 — Group on the assay footprint; never on a modal identifier
+
+**22 December 2026.** The clean table keeps `assay_ids`, the complete set of assays each
+compound was seen in, and every grouped split and cluster bootstrap is defined on that
+column's connected components. `primary_assay_id` is retained for reporting and is never a
+grouping key.
+
+**Why.** Collapsing a footprint to its mode is not a weaker grouping, it is a wrong one:
+compounds sharing an assay that is modal for none of them look unrelated and are placed in
+different folds, so that assay straddles the boundary and the leak the grouped split exists
+to prevent happens anyway. It invalidated the phase-3 `assay_group` and `scaffold_assay_group`
+figures and narrowed every interval clustered on it.
+
+**Why it was invisible.** `group_overlap` compares component labels, and whole components
+are placed atomically by construction, so it returns zero regardless of what the labels
+mean. The smoke gate's fixture gave every compound one assay, so it passed either way.
+Both now check the assays themselves, and `assay_split` re-verifies every partition it
+returns against the raw identifiers — the check `scaffold_assay_split` always did for
+scaffolds and nothing did for assays. The lesson generalises: *an invariant verified in the
+units the code produced, rather than the units the claim is about, verifies nothing.*
+
+**Correction, same day.** This entry first ended "Nothing groups on them", which was false:
+`registry.py` guards the library splitters, but `kaggle/baselines/malaria-baselines.py` and
+`scripts/analysis/remeasure.py` bypass the registry and both still read the modal column.
+The first is the script that produced every published figure, and it pinned the library to
+a pre-fix commit. Both are fixed. The rule the episode leaves behind: **a guard placed on
+the library is not a guard on the project** — the sweep must cover every caller, including
+the notebooks, or the claim must name the scope it actually checked.
+
+Where shape cannot prove a column was collapsed, the count can: `registry.py` now refuses a
+footprint column whose values hold one identifier each while `n_assays` reports compounds
+seen in several. That is provable rather than heuristic, so it is an error, and it stays
+silent on data where every compound genuinely has one assay.
+
+**Cost, accepted.** Real footprints connect more of the graph than modal identifiers do, so
+`InfeasibleGroupingError` is now reachable where it was previously masked. That error is the
+correct answer when the data cannot support an assay-disjoint split, and is to be reported
+rather than worked around. No fallback to the modal column exists; the splitter raises when
+`assay_ids` is absent.
+
+## D-14 — A configuration flag that changes nothing is a defect, not a no-op
+
+**22 December 2026.** `accept_approximate` sat in the stage hash while selecting between
+two identical datasets, because every `~` record was dropped by an earlier rule before the
+flag was read. Flipping it recomputed the whole pipeline to reproduce the same answer.
+
+The harm is not the wasted compute. A sensitivity analysis over such a flag reports *"this
+choice does not matter"* when the truth is *"this choice was never applied"*, and that
+reads as evidence. Every flag that enters a stage hash must therefore be able to change the
+stage's output, and a test that asserts the two settings differ is part of adding one.
+
+**Carve-out, added the same day after review.** The rule as first written was too absolute
+and would have deleted a deliberate mechanism. `SourceConfig.snapshot` also enters the
+ingest hash and is read nowhere else — on purpose: it is a **cache key** for a mutable
+upstream, letting a caller force a fresh pull of data that is not reproducible by
+configuration alone. `cleaner_version` is the same pattern. So the rule is: a field in a
+stage hash either changes that stage's output, *or* is declared a cache key and documented
+as one. What is forbidden is the third case — a field that reads as a behavioural choice,
+is offered to users as one, and silently is not.
+
+## D-15 — An interval that is not identified is withheld, never printed narrow
+
+**22 December 2026.** When a cluster bootstrap resamples fewer clusters than the
+requested quantile needs, `bootstrap_ci` returns the point estimate, no bounds, and an
+`interval_suppressed` string saying why. It does not return a narrow interval.
+
+**The floor is derived, not chosen.** A cluster bootstrap over *k* clusters draws
+multisets of size *k* from *k*, of which there are exactly `C(2k-1, k)`. The finest tail
+probability such a draw distribution can express is `1 / C(2k-1, k)`, so an `alpha/2`
+quantile is not identified unless `C(2k-1, k) >= 2/alpha`. At alpha = 0.05 that needs 40
+distinct resamples, and the counts run 1, 3, 10, 35, 126 for k = 1 to 5. **Five clusters
+is the floor; four is not a near miss but a quantile that does not exist.**
+
+**Why it was needed.** Correcting the assay grouping collapses the screen regime's four
+assays into one component. With one cluster every bootstrap draw is the identical row
+set, so both bounds equal the point estimate: an interval of **zero width**, which prints
+as `[0.83, 0.83]` and reads as an extraordinarily precise result. The corrected
+clustering does not repair screen's intervals — screen was already at two clusters — it
+removes them, and that has to be visible rather than cosmetic.
+
+**What this is not.** The floor is a *necessary* condition and nothing more. Interval
+coverage under clustering needs far more than five clusters; the literature works in the
+tens. Above the floor a narrow interval from few clusters is still weak evidence, which
+is why `n_clusters` is reported beside every interval. Below it the interval is
+undefined, and that is a stronger statement than "unreliable" — which is why it is
+enforced in code rather than noted in prose.
+
+**Scope.** Enforced in `dse.eval.metrics.bootstrap_ci` and, because it has its own
+resampling loop, separately in `paired_leakage_gap` in the Kaggle baseline script, which
+cross-checks its locally computed floor against the library's at import. Row resampling
+is exempt: all-singleton clusters fall back to row draws, which has its own documented
+weakness and is not a degenerate cluster bootstrap. `min_clusters=1` opts out, for tests
+of resampling mechanics only.
+
+---
+
+## D-16 — A skipped protocol must be acknowledged in code, not inferred from an absence
+
+*23 December 2026.*
+
+**Context.** Correcting the assay grouping (D-13) makes `InfeasibleGroupingError` the
+expected answer for the screen regime rather than an unlikely one: four assays over 73,237
+multi-assay compounds form a single component, so an assay-disjoint split does not exist.
+The runner already handles this correctly — it records the reason in `Evaluation.skipped`,
+logs a warning and continues, because refusing to split is a finding and not a crash.
+
+**The defect.** `Evaluation.scores` is a plain mapping. A caller that iterates it to build
+a results table omits whatever was skipped: the table simply comes out shorter, with no row
+saying a protocol was attempted and could not be scored. A reader would have to count rows
+against the configuration to notice, and nobody does. `rank()` reports the reason, but only
+if you already suspect a particular protocol and ask for it by name — which is precisely the
+state of knowledge the absent row would have given you.
+
+An earlier statement of this finding in `AUDIT_FINDINGS.md` claimed nothing read
+`Evaluation.skipped` at all. That was wrong — `runner.py` reads it and the tuberculosis
+script publishes it — and the correction is recorded there rather than here, beside the
+sentence that was wrong.
+
+**Decision.** `Evaluation` gains three members:
+
+- `complete` — true when every attempted partition produced scores.
+- `require_complete(*, allow=())` — raises `IncompleteEvaluationError` naming every skipped
+  partition and its reason, unless that partition is listed in `allow`.
+- `summary()` — scores and skips in one object, so a report cannot carry the first without
+  the second.
+
+Skipping stays legal. What changes is that accepting it becomes an explicit act: a
+publisher either calls `require_complete()` and acknowledges each skip by naming it, or
+gets an exception instead of a quietly shorter table.
+
+**Why `allow` takes the whole `(regime, protocol)` pair rather than a protocol name.**
+Feasibility is a property of the data in a regime, not of the protocol. `assay_group` is
+feasible on the curated set and infeasible on the screen set, so allowing it by name alone
+would excuse a skip in a regime nobody had looked at. A test pins this.
+
+**What this does not do.** It does not make the runner stop, and it does not decide what a
+report should say about a skipped protocol — only that it must say something. The phase-3
+Kaggle script already records `status: infeasible` in its own results, so it was never the
+offender here; the gap was in the library path that the tuberculosis script and any future
+caller use.
+
+---
+
+## D-17 — Layer separation is enforced at construction, not by convention
+
+*23 December 2026.*
+
+**Context.** `docs/EPIDEMIOLOGY_JOIN.md` establishes the rule the whole four-layer design
+rests on: *epidemiological context is only informative if the thing being predicted itself
+varies by place and time.* In-vitro activity does not vary by region, so region statistics
+in Layer 1's feature matrix teach a model nothing and cause two measured harms — about a
+hundredfold row inflation that makes every bootstrap interval roughly ten times too narrow,
+and one compound occupying about 110 rows and so landing in train and test at once, which no
+existing splitter would catch because they all work on row positions.
+
+That document also said the architecture "should make it awkward rather than rely on
+remembering not to". It did not, until now: the rule existed only in prose.
+
+**Decision.** `src/dse/contracts/layers.py` gives each layer a column-name namespace —
+`fp_` and `desc_` for chemistry, `mech_` for mechanism, `epi_` for epidemiology — and
+`require_layer` refuses a column named as another layer's. `FeatureMatrix.__post_init__`
+calls it, so the check runs when the matrix is built rather than where it is used. A check
+further downstream would be a reminder; this is a wall.
+
+`namespace_columns` applies a prefix at the point a table becomes features, leaving join
+keys such as `region_code` and `year` alone. Tables keep readable contract names —
+`prevalence_per_1000` is clearer than `epi_prevalence_per_1000` in
+`EpidemiologySchema` — and acquire the namespace only where crossing a boundary would
+matter.
+
+**An unclassified column is allowed through.** Featuriser plugins may name their outputs
+anything, and the integration suite has one that emits `input`. The check refuses columns
+that belong to *another* namespace; it does not police every name. Rejecting unknown names
+would make the registry's own extension point unusable to buy nothing, since an
+epidemiology column that is going to be caught is caught by its prefix.
+
+**The honest limit, recorded as a test rather than only as prose.** Renaming
+`epi_prevalence` to `desc_prevalence` defeats this, and nothing here can tell that apart
+from a real descriptor. That is the intended boundary: the rule exists so the mistake has
+to be made deliberately rather than by assembling a table and not thinking about it. The
+test `test_renaming_around_the_wall_is_not_prevented_and_that_is_documented` pins the limit
+so a later report cannot overstate the guarantee.
+
+**Layer 4 owns no namespace.** It consumes the other layers' outputs and produces a
+decision, not a feature matrix. Crucially it consumes Layer 1's *score* — one scalar per
+compound — and never Layer 1's features, which is what keeps the row-inflation problem from
+reappearing one layer up.
+
+---
+
+## D-18 — Layer 4 withholds rather than letting ignorance read as good news
+
+*23 December 2026.*
+
+**Context.** Layers 1 to 3 each answer a piece of "will this drug work here, now?" and none
+answers it alone. Layer 4 is the join they were built for, and it is the only place in the
+codebase where chemistry and epidemiology meet.
+
+**What Layer 4 receives from Layer 1 is a single score per compound, never a feature
+matrix.** That is the same rule as D-17, applied one layer up, and it is what stops the
+hundredfold row inflation from reappearing: `DecisionInputs.chemistry_score` is a `float`,
+so a 2048-column fingerprint block cannot be passed to it even by accident.
+
+**The distinction this layer exists to protect.** Two states look alike under naive
+arithmetic and are not:
+
+| State | Naive result | What is true |
+|---|---|---|
+| No resistance mechanism is known for this drug | low pressure, cheerful number | **we do not know** |
+| Mechanisms are known and locally rare | low pressure, cheerful number | genuinely encouraging |
+
+The first is ignorance wearing the clothes of good news, and it is the dangerous one: a new
+scaffold nobody has characterised would score like a drug we have checked. So a compound
+with no characterised mechanism gets **no probability at all**, and a reason instead.
+
+**Returning Layer 1's score when context is missing would be worse than refusing.** A
+reader who asked "will it work *here*" would receive an answer to "is it potent
+*anywhere*", with nothing marking the substitution. `probability` and `withheld` are
+mutually exclusive and a caller that reads the first without checking the second gets
+`None`, which is the intended failure mode.
+
+**Withholding conditions, each with its reason in the message:** no mechanism known at all;
+no local resistance figure for any mechanism the drug depends on; more of the drug's
+mechanism weight unexplained than the policy allows; and, under a strict policy, resistance
+figures that are imputed rather than measured.
+
+**`allow`-style thresholds are policy, not constants.** `max_unexplained_exposure` defaults
+to 0.25 and bounds a real assumption: covered mechanisms are renormalised over the weight
+that remains, which silently supposes the missing mechanisms behave like the present ones.
+The default is a starting point to be set from the validation run, not a tuned value.
+
+**An absent figure may not carry a number.** `LocalResistance` with `Provenance.ABSENT`
+must be constructed with `nan`; a `0.0` there would be indistinguishable from a measured
+zero, and those are opposite findings.
+
+### The arithmetic is the weakest part, and it is marked as such
+
+    pressure = sum(exposure weight * local frequency) / sum(weights)   # covered mechanisms
+    P(works) = P(potent) * survival(pressure)
+
+`survival` is named on the policy as a `ResponseCurve` with a single member, `LINEAR`
+(`1 - pressure`). **This shape was reasoned, not read.** It was written before the
+literature on how marker prevalence maps to clinical failure had been checked, which is a
+departure from this project's own standard and is recorded here rather than glossed over. A
+linear curve asserts that a 10% marker frequency causes a tenth of the harm that 100%
+would; partner-drug protection, host immunity and parasite fitness costs could all bend it,
+and WHO's 10% treatment-failure policy threshold hints at a shape rather than a line.
+Multiplying potency by survival separately assumes the two act independently.
+
+`ResponseCurve` exists so that replacing the shape is a configuration change rather than a
+rewrite. A new member is added only with a citation in `docs/FAILURE_RESPONSE_CURVE.md`,
+which a literature review is producing, never because a different curve fits better.
+
+**The structural guarantees above do not depend on the arithmetic.** Withholding,
+provenance propagation and the ignorance-versus-good-news distinction stand whatever shape
+the curve turns out to have, which is why they were built first and tested separately.
+
+### What this is not
+
+No output of this module may be reported as a predicted treatment-failure rate until the
+back-test in `docs/EPIDEMIOLOGY_JOIN.md` has been run: hold out region-years of known
+drugs' recorded failure, hide the drug's identity, and predict from structure and earlier
+context alone. The prior-art search (`docs/PRIOR_ART_GEOSPATIAL.md`) notes why that
+back-test is the only honest validation available — a compound never deployed has, by
+definition, no recorded failure anywhere, so the novel predictions are precisely the ones
+that cannot be scored.
+
+### D-18 superseded in part, 23 December 2026 — the arithmetic was wrong three ways
+
+D-18 above marked its own formula as "reasoned, not read" and said a literature review was
+running. The review landed the same day (`docs/FAILURE_RESPONSE_CURVE.md`, 809 lines) and
+found the form wrong in three separate ways. The original text is left above; this is what
+replaced it.
+
+**What the literature actually implies.** For a therapy with components *c* (one for a
+monotherapy, two for an ACT), each having genotype classes *k* with local frequency `π` and
+monotherapy failure probability `φ`:
+
+```
+q_c = Σ_k π_ck · φ_ck          # this component's expected failure
+F   = Π_c q_c                  # the therapy fails only if every part does
+P(works) = 1 − F
+```
+
+Failures **multiply across components**; frequencies **mix linearly within** one. This was
+recovered from the 64-genotype day-28 PCR-corrected efficacy table of Nguyen et al. (S2 Text
+to PLOS Glob Public Health 2023), which is the shared parameterisation behind all three
+independent individual-based models in the Lancet Microbe 2022 consensus study and behind
+the Nature Communications 2026 Uganda paper. Reproducing that table from this form agrees
+to within about one percentage point; multiplying *efficacies* instead of failures is wrong
+by roughly 52 points.
+
+**The three errors, each a distinct lesson.**
+
+1. **It assumed a resistant parasite always defeats the drug.** With every tracked marker at
+   100%, artemether-lumefantrine still fails only 43% of the time, artesunate-amodiaquine
+   26.5%, dihydroartemisinin-piperaquine 58.5%. `1 − pressure` is the special case
+   `φ_wt = 0, φ_res = 1`, and **neither endpoint is supported**. `φ_res` is never 1.
+2. **It collapsed the drug components into one number.** A renormalised weighted sum over
+   mechanisms destroys the artemisinin × partner-drug interaction — the single most
+   consequential thing about ACT resistance. Under the new form the interaction appears on
+   its own: adding `pfkelch13` 580Y costs about 4.5 points on a piperaquine-sensitive
+   background and about 35 on a resistant one, matching the empirical contrast. An additive
+   pressure term cannot produce that at all. A test pins both figures.
+3. **It multiplied a probability of potency by a probability of survival**, which is a
+   category error. See the next heading, because this one has a consequence beyond the
+   formula.
+
+On the worked example the old form returns 58.2% failure where the new one returns 11.6%,
+about 5× — and the 11.6% sits just above WHO's 10% action threshold, consistent with Uganda
+being the country the published modelling singles out. `ResponseCurve.LINEAR_SURVIVAL`
+retains the old form **solely** so that this comparison is reproducible in code rather than
+only in prose, and a test asserts the gap.
+
+### The consequence that is not about arithmetic: Layer 1 does not reach Layer 4
+
+Layer 1 predicts potency; potency implies an `EC50`; an `EC50` implies a monotherapy failure
+probability — and that last quantity is `φ_wt`. **The conversion is a PK/PD calibration step
+this project has never built.** Until it exists, `φ` must be supplied from outside, and
+`chemistry_score` is carried on `DecisionInputs` for provenance while taking no part in the
+arithmetic. A test asserts that changing it does not move the answer.
+
+This is worth stating as plainly as the formula correction, because it is easy to miss:
+the project's one benchmarked, published layer is currently **not connected** to the layer
+that answers the project's question. The old multiplication made it look connected. That is
+the practical cost of reasoning a formula instead of reading one — not a wrong number, but
+a missing component that a wrong number concealed.
+
+### What the withholding contract gains
+
+The refusals in D-18 are unchanged in spirit and stronger in kind: the equation makes them
+structural rather than policy. There is **no value of `π` that means "unknown"**, so a
+component with no validated marker, or with no local genotype data, cannot be evaluated at
+all — the tempting move of setting `q_c = φ_c^wt`, i.e. assuming no local resistance, is
+exactly the failure mode this layer exists to refuse. A new refusal was added: genotype
+frequencies that do not sum to 1 within tolerance mean Layer 3 did not account for every
+parasite, and renormalising the remainder would assume the unaccounted parasites resemble
+the accounted ones.
+
+### What this form does not settle
+
+**No single functional form is established in the literature** — no paper writes
+`P(failure) = g(marker prevalence)` and fits `g`. This is the arithmetic the field's shared
+parameterisation implies, made explicit, and it is adopted on the ground of being least
+likely to mislead rather than of being proven.
+
+Two limits must travel with every number it produces:
+
+- **For artemisinin markers in Africa, the link from marker to *treatment failure* is not
+  established** — only to parasite clearance rate. Uwimana et al. 2021 found `pfkelch13`
+  R561H at 13% prevalence in Rwanda with PCR-corrected AL efficacy still 93.8–97.0%. That is
+  the project's flagship mechanism, and the evidence chain stops one link short.
+- **The `φ` values need re-fitting.** Nguyen et al. note that AL efficacy studies from 2005
+  to 2015 were largely run while the 76T allele was circulating at high frequency, so they
+  are not studies on wild-type falciparum. The worked example's 11.6% is above the ~5%
+  currently observed in Ugandan therapeutic efficacy studies, and that gap is calibration,
+  not structure.
+
+`docs/FAILURE_RESPONSE_CURVE.md` section 7 lists six conditions that would make the form
+wrong, most serious first; the first is that markers co-select rather than being in linkage
+equilibrium, in which case `Π q_c` **under**estimates failure and haplotype-level
+frequencies should replace the factorisation.
+
+---
+
+## D-19 — A failure probability must say where it came from, and there is no default
+
+**23 December 2026.** `φ` is the only input to Layer 4 that is not local. `π` comes from
+Layer 3 and already carries a `Provenance` recording whether it was measured for this
+region and year or imputed. `φ` carried nothing: it was a bare float, and a report had no
+way to distinguish a value observed in a trial from one a model produced or one copied
+across from a related compound.
+
+That matters more than it would for an ordinary field, because of what D-18's correction
+established: **the `EC50`-to-`φ` conversion does not exist.** Layer 1 predicts potency,
+potency is an `EC50`, and an `EC50` is meant to determine `φ`. Until that conversion is
+built, every `φ` reaching Layer 4 is supplied from outside the framework. A field recording
+that fact is the difference between a framework that is honest about being half-connected
+and one that merely looks finished.
+
+`GenotypeClass.phi_source` is now required and has **no default**, which is the whole point:
+
+- A default of `CLINICAL` would let an assumed number be reported as an observed one. That
+  is the failure mode this layer exists to prevent, in its most damaging direction.
+- A default of `ASSUMED` is safe but false: it would mislabel the published values the
+  layer is tested against, and a label nobody trusts is a label nobody reads.
+
+So omitting it is a `TypeError` at construction, in the same spirit as D-17 — a wall rather
+than a reminder. Forty-eight tests construct these objects and every one of them now states
+where its `φ` came from.
+
+`DecisionPolicy.require_clinical_phi` refuses to answer on a `φ` that was predicted or
+assumed. It is **off by default**, and that is a deliberate concession rather than an
+oversight: the published drug-by-genotype table this layer reproduces is itself partly
+inferred from a PK/PD model and partly adjusted by hand after consulting clinicians, so a
+policy demanding purely observed values would refuse the reference case. Turn it on for a
+number that will be reported.
+
+`Decision` gained `rests_on_predicted_phi` and `weakest_phi_source`, mirroring
+`rests_on_imputed` and `weakest_basis`. A withheld decision still reports them, so a caller
+can tell *why* it has no answer without reconstructing the inputs.
+
+One test, `test_nothing_in_the_framework_yet_produces_a_predicted_phi`, scans `src/` and
+asserts that nothing constructs `PhiSource.PREDICTED`. It passes today. It is there so that
+the day the calibration lands, the test fails and forces the write-up's claim that the
+chemistry layer is disconnected to be revised in the same change, rather than quietly
+surviving the thing that made it untrue.
+
+---
+
+## D-20 — Layer 1 does not reach the answer, and that is a finding, not a gap
+
+**23 December 2026.** D-18's correction left an open item: build the `EC50`-to-`φ`
+calibration, or state in the write-up that Layer 1 is benchmarked but disconnected. The
+literature was read. **The second branch is the one taken, and the reason is stronger than
+"not yet done": the conversion is ill-posed.**
+
+`docs/EC50_CALIBRATION.md` has the full case. Three findings, each independently sufficient:
+
+1. **The model's `EC50` is not a concentration.** Nguyen et al.'s own text sets `C_0 = 1.0`
+   for a patient of average absorption, identically for all seven drugs whatever their
+   doses, and their simulator hard-codes it. There is no milligram and no nanomolar anywhere
+   in the dosing model, so a laboratory IC50 has no scale on which to enter. Normalising by
+   each drug's own `C_max` — the only operation that reaches the model's scale — leaves a
+   discrepancy spanning **164-fold** across four drugs whose fitted values span **1.67-fold**,
+   in close to reversed rank order. No shared correction can reconcile that. Substituted into
+   the model, those values return `φ` of **0.001 to 0.004 for every drug**, including
+   genotypes that fail 54–81% of the time.
+2. **Layer 1 does not predict an `EC50` in the first place.** `activity_label` is
+   `isin=[0, 1]` at a pChEMBL threshold of 6.0, scored by ROC AUC. There is no potency
+   regression in this repository. The conversion, had it existed, would have had nothing to
+   consume.
+3. **`φ` is too sensitive to `EC50` to tolerate a prediction.** With a Hill slope of 15–25,
+   a 25% error in `EC50` moves artemisinin's `φ` by 20 points.
+
+The relative fallback — using Layer 1 for fold-shifts while the absolute anchor stays
+clinical — fails on data rather than units: `pfkelch13` C580Y shifts the artemisinin IC50 by
+**1.00 (95% CI 0.62–1.61)** while shifting ring-stage survival 19.6-fold, and the table needs
+1.6×. Artemisinin resistance is not an IC50 phenotype, which is why the ring-stage survival
+assay exists at all.
+
+**Verified before adopting.** A reimplementation written here from the parameter table alone
+reproduces the published `φ` values to 1.37 pp mean error with nothing tuned, and returns
+0.0009–0.0035 on the substituted values. The claim about Layer 1 was checked against this
+repository's own schema rather than against a report of it.
+
+**What changes.** Nothing in the code: `chemistry_score` already takes no part in the
+arithmetic and a test already asserts so. What changes is the description. That test now
+pins a finding rather than a pending state, and `PhiSource.PREDICTED` is documented as
+something only an external model can supply. The write-up must say that **four layers exist,
+three of them join, and Layer 1 does not reach the answer** — and must stop calling this a
+gap awaiting a calculation.
+
+Layer 1's honest role is upstream: it answers "is this molecule likely to be potent against
+the parasite in a dish", which is real, benchmarked and useful as a triage filter. It does
+not answer "how often will this drug fail in this district". Wherever a Layer 1 number is
+reported, the framework must say which of those two questions it is answering.
+
+## D-21 — The architecture is stated as four layers of which three join, and the proposal's single-output schema is retired rather than filled in
+
+**Date:** 23 December 2026
+**Status:** accepted
+**Supersedes in part:** the output contract described in the proposal and in `README.md`
+
+**Context.** D-20 required the write-up to say that four layers exist, three of them join,
+and Layer 1 does not reach the answer. Writing that down surfaced a second thing, which is
+why this is a decision and not just a document: the project's declared output shape
+contradicts the finding.
+
+`PredictionResponse` in `contracts/schemas.py` promises one `efficacy_probability` with
+`epidemiological_attributions` sitting beside `chemical_attributions` — that is, a single
+blended number attributed across both kinds of evidence. That is exactly the quantity the
+framework cannot compute, for two independent reasons already recorded here: Layer 1's
+output cannot be converted into a failure probability (D-20), and epidemiological values
+cannot enter Layer 1's feature matrix (D-12, D-17). The schema predates the layer wall.
+
+It is also **not produced by anything**. `grep -rn 'PredictionResponse(' --include=*.py src/`
+returns only its own definition; the only other references are two test modules exercising
+its validators. So nothing breaks by changing it, and nothing is being served by keeping it.
+
+**Decision.**
+
+1. `docs/ARCHITECTURE_LAYERS.md` is the standing architecture statement. It records what each
+   layer takes and returns, which layers join, why Layer 1 cannot, what a number from each
+   layer is allowed to mean, and what is not built — each claim with the command or artifact
+   that checks it.
+2. **`PredictionResponse` is marked as superseded, not filled in.** Any serving layer is to
+   be designed around Layer 4's three outcomes — a probability, a refusal, or a withheld
+   verdict, each carrying its evidence — and around Layer 1's score as a separately labelled
+   triage figure. Building an endpoint that fills the current schema would require inventing
+   the blended number, which is the failure mode this layer exists to prevent.
+3. **The framework claim is stated as checked for Layer 1 and open for the rest.**
+   `tests/boundary/test_pipeline_config.py` proves Layer 1's engine is disease-free; the
+   mechanism knowledge base is a malaria file with a malaria schema, and `decide()` speaks an
+   antimalarial vocabulary. Claiming the property for four layers on a test that covers one
+   would be the overstatement the architecture document exists to remove.
+
+**What changes.** `README.md`'s pipeline diagram and output paragraph, which showed
+epidemiology joining the feature matrix before the split and promised SHAP attributions
+across both families; `docs/FRAMEWORK.md`, which described Layer 1's engine as though it were
+the framework; `contracts/layers.py`, whose docstring said Layer 4 combines epidemiology with
+Layer 1's output; and `docs/FAILURE_RESPONSE_CURVE.md` §6.3, whose item 3 proposed the
+conversion D-20 found ill-posed. No source behaviour changes.
+
+**What would reverse it.** A potency regression that is externally validated against
+genotype-stratified clinical outcomes, not against held-out IC50s. That would reopen D-20
+first; this decision follows it. Note that a perfectly calibrated pIC50 regression would
+still be a laboratory IC50 and would not by itself suffice.
+
+## D-22 — Layer 3 attaches to Layer 4 by a marker-frequency contract, and the assembly refuses rather than defaults
+
+**Date:** 23 December 2026
+**Status:** accepted
+**Builds on:** D-12, D-17, D-18, D-20, D-21
+
+**Context.** `ARCHITECTURE_LAYERS.md` named Layer 3's disconnection as the largest piece of
+unfinished work. Building it showed the premise was wrong in two ways, and both are worth
+recording because both were plausible.
+
+First, **"wire Layer 3 in" cannot mean registering an epidemiology plugin.** That is precisely
+what D-12 and D-17 forbid, and the pipeline is Layer 1's. Layer 3 attaches to Layer 4, and
+Layer 4 is not a pipeline stage. `pipeline/registry.py` is therefore untouched, and a
+`StudyConfig` still cannot name an epidemiology source. The grep in
+`test_pipeline_config.py` keeps it that way.
+
+Second, **the missing piece was a shape, not a cable.** `EpidemiologySchema` carries one
+`resistance_fraction` per `(disease, region, year)`. Layer 4 needs `π` per *drug component*,
+and a therapy's components are exposed to different genes — artemisinin to `pfk13`, the
+partner to `pfmdr1` or `pfcrt`. One scalar cannot answer for two genes, so no wiring would
+have joined them.
+
+**Decision.**
+
+1. **`MarkerFrequencySchema`** is Layer 3's output in the shape Layer 4 reads: one row per
+   `(region, year, gene, allele)`, carrying the frequency, an imputed flag, a source, and a
+   **required `denominator` of at least one**. A frequency without the isolates it was
+   measured in is not a measurement, and `minimum_denominator` lets a caller act on that.
+   `EpidemiologySchema` is not replaced; incidence and trend answer a different question.
+2. **`dse.decision.assemble` is the join**, and it lives in Layer 4 because Layer 4 is the
+   only layer permitted to see Layer 3's values with Layer 2's beside them.
+3. **Alleles at one locus are summed, not multiplied.** A parasite carries one `pfk13` allele,
+   so the marker-carrying fraction is the sum over accepted alleles of that gene. This is the
+   assumption that makes the module possible from marker frequencies, it holds only within a
+   gene, and a test pins it against the independent-probability alternative, which is smaller
+   and would understate resistance.
+4. **Across genes the module refuses.** Chloroquine and piperaquine are each exposed to two
+   genes, whose joint distribution marker frequencies do not carry. Assuming linkage
+   equilibrium is the first thing `FAILURE_RESPONSE_CURVE.md` §7.1 identifies as breaking the
+   factorisation. Haplotype frequencies would remove the problem and remain an open question.
+5. **`mutation_kind` decides which allele carries the elevated `φ`, and is read rather than
+   assumed.** Lumefantrine selects *towards* wild-type `pfmdr1` N86, so for that drug the
+   wild-type class is the tolerant one. Counting mutations would have inverted it. A test
+   asserts the data fact as well as the behaviour, so the branch cannot become quietly dead.
+   `allele_selection` is excluded outright, because the knowledge base marks it a frequency
+   shift rather than a failure marker.
+6. **Every failure is an `AssemblyError`, never a default.** A missing allele frequency in
+   particular is refused rather than read as zero: letting a survey gap read as the absence of
+   resistance is the failure mode D-18 built this layer to prevent. A caller whose survey
+   genuinely found none supplies an explicit zero with its denominator. Frequencies summing
+   above one are a data defect and are not clipped.
+
+**What this immediately showed, and what it costs.** Against the real knowledge base,
+artemisinin, mefloquine, sulfadoxine, pyrimethamine and atovaquone assemble; lumefantrine and
+amodiaquine refuse for want of a validated marker, and chloroquine and piperaquine for having
+two genes. **So an artemisinin-based combination cannot be assembled as a pair from curated
+evidence** — the partner's `π` and `φ` must be supplied by hand and labelled. That is WHO's
+position rather than this module's, and it is the sharpest available argument for a decision
+layer that refuses: the common case is the incomplete one. Sulfadoxine–pyrimethamine is the
+one real combination whose components are both single-gene, and it runs end to end.
+
+**What this does not do.** No frequency rows exist in the repository. The shape is defined and
+tested; the rows need the WHO Malaria Threats Map's molecular-marker dataset, whose download
+requires personal details and acceptance of terms — the project owner's steps, not Claude's —
+and whose column layout is unseen, so no parser is written against a guess.
+
+**What would reverse it.** Haplotype frequencies at the resolution Layer 4 decides at would
+make §4's refusal unnecessary and would let `F = Σ_g π_g ∏_c (1 − E_{c,g})` replace the
+factorisation. Foo & Flegg 2024 model haplotypes for that reason; whether their surfaces are
+obtainable has not been checked.
+
+## D-23 — Two unfixable advisories are accepted by id, with a check that refuses to let the exemption go stale
+
+**Date:** 25 December 2026
+**Status:** accepted
+**Builds on:** D-10 (static-analyser findings are investigated, never obeyed), D-11
+
+**Context.** The pull request's `security` job failed on both Python versions. `pip-audit` found
+two advisories in **runtime** dependencies — the blocking audit, correctly, because these are
+packages the engine ships with:
+
+| Package | Advisory | What it is |
+|---|---|---|
+| `lightgbm` 4.7.0 | `CVE-2026-92786` | Out-of-bounds write parsing a crafted LightGBM **text model file**; child and split arrays unvalidated, written past the end during SHAP prediction. |
+| `pillow` 13.0.0 | `CVE-2026-137940` | Integer overflow in **ImageMath**. |
+
+Neither was caused by this branch. Both arrived as newly published advisories against pins that
+were already there.
+
+**Neither can be fixed by upgrading, and this was reproduced rather than read.** Running the
+job's exact audit locally returns both with an **empty "Fix Versions" column**, which is
+`pip-audit`'s own statement that no fixed release exists. 4.7.0 is lightgbm's newest release
+outright; Debian's tracker reports the Pillow flaw present through 13.1.0 and names no patched
+version. Pillow cannot be dropped either — it is transitive via RDKit and is pinned in
+`pyproject.toml` as a security floor, not a feature requirement.
+
+**Neither is reachable in this repository, and that is the part that justifies acceptance.**
+"No fix exists" only explains why upgrading is not the answer; it is not on its own a reason to
+accept anything.
+
+- **lightgbm:** the flaw needs a model file this project did not produce. There is no
+  `Booster(`, no `model_file=` and no `load_model(` anywhere in `src/` or `scripts/`; models are
+  trained by the pipeline and cached with joblib. `shap` is a declared dependency but
+  `dse/explain/` is an empty stub and **no module imports shap**.
+- **pillow:** nothing in `src/`, `scripts/` or `tests/` imports `PIL` at all, let alone
+  `ImageMath`.
+
+**Decision.**
+
+1. **Exempt the two advisories by id**, with `--ignore-vuln CVE-2026-92786` and
+   `--ignore-vuln CVE-2026-137940`. Never by package, never wholesale, and never by making the
+   runtime audit non-blocking. A future advisory in either package still fails the build.
+2. **Add `scripts/quality/accepted_advisories.py`, which refuses to let the exemption go
+   stale.** This is the substance of the decision, not the ignore flags. A bare
+   `--ignore-vuln` is a promise with nobody to keep it: once silenced, nothing notices when the
+   fix ships, when the dependency is dropped, or when the advisory is withdrawn, and the entry
+   outlives its reason. A second CI step re-runs the audit with **nothing** ignored and fails
+   when an accepted advisory has gained a fix version, or has stopped firing at all and left a
+   dead entry a later advisory could inherit. Each entry carries its reachability argument in
+   prose, and an entry with an empty justification also fails.
+3. **The reachability claim is the reviewable artefact.** It is written out so a reviewer can
+   check it against the code rather than trust it, and it is dated.
+
+**Why not simply leave CI red.** The workflow's own comment on the *development* audit already
+states the reason: failing the build on advisories we can neither fix nor ship "would make a red
+CI the normal state, which is how real findings get ignored". A permanently red `security` job
+trains everyone to skip past it, and the next genuine advisory arrives into a job nobody reads.
+An ignore that cannot expire is the same failure wearing the opposite mask, which is what step 2
+exists to prevent.
+
+**Verification.** The gate now reports `No known vulnerabilities found, 2 ignored`. The
+staleness check was exercised against three mutated reports and failed correctly on each: a fix
+version appearing for lightgbm, the Pillow advisory ceasing to fire, and both ceasing to fire.
+Alias handling is in place because an advisory can arrive under its `GHSA-` or `PYSEC-` id with
+the `CVE-` one only as an alias — today both report `CVE-` as the primary id with a `GHSA-`
+alias.
+
+**What would reverse it.** A fixed release for either package, which the staleness check will
+itself demand. Or any change that makes the paths reachable: loading a LightGBM model this
+project did not train, or importing `PIL`. Both are worth treating as reasons to revisit this
+entry rather than as ordinary changes.

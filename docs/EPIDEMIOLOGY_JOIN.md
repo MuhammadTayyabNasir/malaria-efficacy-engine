@@ -41,10 +41,21 @@ across fifty regions produces fifty rows with fifty different epidemiology value
 **fifty identical labels**.
 
 A model trained on that table cannot learn anything from the epidemiological columns,
-because they carry no information about the thing being predicted. What it *can* learn
-is worse: if regions differ in how many compounds they contribute, region frequency
-becomes a usable artefact, and the model starts keying on which regions appear often.
-That is the failure already recorded as D-08, arriving by a different door.
+because they carry no information about the thing being predicted.
+
+*(An earlier version of this document also claimed region frequency would become an
+exploitable artefact. An independent audit refuted it: in a complete cross product every
+compound appears in the same number of region-years, so there is no per-compound
+frequency to exploit. The correction is kept visible rather than quietly deleted.)*
+
+The audit did, however, identify two consequences this document had missed, and both are
+worse than the one it got wrong. Joining roughly 10³ compounds against roughly 110
+region-years inflates the row count about a hundredfold without adding any independent
+information, which would make **every bootstrap interval roughly ten times too narrow**.
+And because every splitter in `src/dse/splits/` works on **row positions**, a single
+compound would occupy about 110 rows and land in **both train and test** — with
+`JoinedDatasetSchema` setting `strict = False` and declaring no uniqueness constraint,
+nothing would catch it. See [`AUDIT_FINDINGS.md`](AUDIT_FINDINGS.md).
 
 **The general rule this exposes, which should govern the whole design:**
 
@@ -86,6 +97,21 @@ region statistics onto 2048 fingerprint bits is precisely the mistake Finding 2
 describes, and the architecture should make it awkward rather than rely on remembering
 not to.
 
+> **Implemented, 23 December 2026 — D-17.** This paragraph was prose until now, which is
+> to say it was exactly the "relying on remembering" it warns against.
+> `src/dse/contracts/layers.py` gives each layer a column-name namespace (`fp_`/`desc_`,
+> `mech_`, `epi_`) and refuses a column named as another layer's;
+> `FeatureMatrix.__post_init__` runs the check, so an epidemiology column cannot enter
+> chemistry features by being appended and forgotten about. `namespace_columns` applies
+> the prefix where a table becomes features, leaving join keys alone.
+>
+> Two limits are recorded rather than glossed over. A column matching no namespace is
+> allowed through, because featuriser plugins name their own outputs. And a deliberate
+> rename — `epi_prevalence` to `desc_prevalence` — defeats the check, which nothing in
+> the code can distinguish from a genuine descriptor. The wall stops the accident, not a
+> determined bypass, and `tests/boundary/test_layer_separation.py` pins that limit as a
+> test so no later report can overstate it.
+
 ## Why this is a contribution rather than a repackaging
 
 The claim is cross-resistance prediction for molecules with no local data: *a compound
@@ -102,18 +128,56 @@ is thinner but not empty. Step one is a literature check, and if the claim is al
 occupied the design survives — the contribution becomes the framework that makes it
 reproducible across diseases, which is what the framework pivot was for.
 
-## What must be checked before any of this is built
+## Data availability: checked 22 December 2026, and the answer is yes
 
-1. **Is the outcome data actually obtainable?** The validation target is recorded
-   treatment failure, from WHO Therapeutic Efficacy Studies and WWARN. Whether those are
-   openly downloadable at region-and-year granularity is **unverified**, and the whole
-   design rests on it. This is the first thing to establish, before writing a plugin.
-2. **Are resistance-marker frequencies available by region and year?** Layer 2 needs
-   `pfcrt` and `pfkelch13` prevalence, not just a single imputed `resistance_fraction`.
-3. **What time granularity?** The contracts assume years. Resistance moves over years,
+The design rested on an unverified assumption: that recorded treatment failure is
+obtainable by region and year. It was checked against three sources. Two answers were
+negative and the third settles it.
+
+**WHO Global Health Observatory: no.** Of 3,099 indicators, 38 relate to malaria, and
+not one reports treatment failure. The closest are `MALARIA_TREATMENT_COVERAGE` and
+`MALARIA_ACT_TREATED`, which count *how many people were treated*, never *whether the
+treatment worked*. This is worth stating plainly because `who_gho.py` already pulls from
+GHO, and it would have been easy to assume the outcome data was sitting beside the
+incidence data. It is not.
+
+**WWARN, now hosted by IDDO: yes, but not openly.** 285,082 individual patient records
+across 70 countries. Access needs a written application naming the variables and the
+research plan, review by the IDDO Data Access Committee or the original contributors,
+and a signed Data Use Agreement before anything is released. Free, but gated, and on a
+timeline nobody states. Not something to build a pipeline against without starting the
+application first.
+
+**WHO Malaria Threats Map: yes, and openly.** This is the source the design should use.
+It publishes four databases; the relevant theme is *Antimalarial drug efficacy and
+resistance*, which contains four datasets:
+
+| Dataset | What it gives us |
+|---|---|
+| **Therapeutic efficacy studies** | **recorded treatment failure — the validation target** |
+| **Molecular marker studies** | resistance markers — the Layer 2 input |
+| Ongoing therapeutic efficacy studies | studies not yet reported |
+| Ongoing molecular marker studies | as above |
+
+**Data periods: 1993–2026**, filterable by location, last updated 10 December 2026.
+
+Thirty-three years is far more than the temporal design needs, and it means the
+lookback-window question — one month, one year, five, ten — can actually be answered
+from data rather than argued about.
+
+**The one barrier is procedural, not technical.** The download is a three-step dialogue:
+select data, enter personal details, accept terms and conditions. Steps two and three
+need the project owner personally; they are not Claude's to complete. Once the files are
+downloaded they can be committed or cached like any other source.
+
+## What remains to be checked before building
+1. **At what granularity does the efficacy dataset report?** Site-level or country-level,
+   and with what denominator. The filter offers location, but the column layout is unseen
+   until a file is downloaded.
+2. **What time granularity?** The contracts assume years. Resistance moves over years,
    so that may hold — but it is an assumption currently baked into a schema rather than
    a decision anyone made deliberately.
-4. **Does the literature already cover this?** Per above.
+3. **Does the literature already cover this?** Per above.
 
 ## Relationship to the other validation work
 

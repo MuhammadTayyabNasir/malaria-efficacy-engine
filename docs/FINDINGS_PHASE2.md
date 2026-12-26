@@ -284,6 +284,22 @@ finding about how connected the data is, not a bug to work around.
 
 ### Measured split geometry (42,507 molecules)
 
+> **Withdrawn, 22 December 2026.** These component counts and group sizes were computed
+> on a single *modal* assay identifier per compound, not on the full assay footprint, so
+> they describe a grouping that does not hold assays out. The fix is recorded in
+> `AUDIT_FINDINGS.md`; the real geometry is unmeasured, and is **provably** fewer and
+> larger components than the figures below — modal components are a refinement of
+> footprint components, so the largest group can only grow. Do not quote this table.
+>
+> Note also that `artifacts/phase3/baselines.json` reports a *different* geometry
+> (48,932 molecules; 2,470 components at 26.1%; 1,084 at 75.1%) because it is a different
+> and larger pull. Neither table is the corrected one.
+>
+> The "Reproduce" instructions in this document regenerate these numbers via
+> `scripts/analysis/remeasure.py`. That script read the modal column until 22 December
+> 2026; re-running it before that fix reproduced the withdrawn figures silently.
+
+
 | Protocol | Groups | Largest group | Group overlap |
 |---|---|---|---|
 | `scaffold` | 20,656 scaffolds | 1.3% | **0** |
@@ -712,6 +728,20 @@ estimate was pessimistic; feature caching across protocols is why). Full results
 `artifacts/phase3/baselines.json`. Fold 0 train, fold 1 threshold, fold 2 evaluated once.
 
 ## The headline task: curated literature, 48,932 molecules
+
+> **`assay_group` and `scaffold+assay` rows withdrawn, 22 December 2026.** Both were
+> produced by a grouping built on a modal assay identifier and are not assay-disjoint.
+> See `AUDIT_FINDINGS.md`.
+>
+> **Corrected the same day:** an earlier version of this banner said "The `scaffold` and
+> `random` rows are unaffected". That holds for the **point estimates** only. The
+> bootstrap's `group_column` is one study-level setting applied to every protocol, so
+> every interval in this document — including the scaffold AP intervals quoted further
+> down, [0.653, 0.825] and its neighbours — was clustered on the withdrawn modal
+> identifier (`n_clusters` 926 for scaffold, 1,227 for random). The conclusion those
+> intervals support, that no model ranking is justified, survives: wider intervals
+> overlap more. The evidence quoted for it does not.
+
 
 | Protocol | Role | *n* test | Prev. | Best model | AP | AUROC | MCC |
 |---|---|---|---|---|---|---|---|

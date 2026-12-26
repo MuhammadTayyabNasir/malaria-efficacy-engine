@@ -201,6 +201,7 @@ def test_bootstrap_reports_missing_interval() -> None:
         "upper": None,
         "n_usable": 0,
         "n_clusters": None,
+        "interval_suppressed": "No bootstrap draw contained both classes.",
     }
 
 
@@ -222,6 +223,7 @@ def test_bootstrap_percentiles_use_paired_resamples(monkeypatch) -> None:
         "upper": 0.75,
         "n_usable": 3,
         "n_clusters": None,
+        "interval_suppressed": None,
     }
 
 
@@ -270,7 +272,12 @@ def test_bootstrap_keeps_whole_clusters_with_one_dominant_cluster() -> None:
         assert sum(counts[0] for counts in cluster_copies) == 4
         return roc_auc(draw_labels, draw_scores)
 
-    result = bootstrap_ci(labels, scores, check_whole_clusters, groups=groups, n=100, seed=42)
+    # min_clusters=1 on purpose: this test exercises whole-cluster resampling mechanics,
+    # not the interval. Four clusters is below the identifiability floor, so the default
+    # would (correctly) refuse to report bounds here.
+    result = bootstrap_ci(
+        labels, scores, check_whole_clusters, groups=groups, n=100, seed=42, min_clusters=1
+    )
     assert result["n_clusters"] == 4
     assert result["n_usable"] == 100
     assert len(draw_sizes) > 1

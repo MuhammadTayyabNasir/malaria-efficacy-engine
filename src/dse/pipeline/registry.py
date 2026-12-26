@@ -19,7 +19,7 @@ class Registry:
     Featurisers receive (SMILES, params) and return a FeatureMatrix. Splitters
     receive (clean frame, fractions, seed, params) and return a SplitResult.
     The clean table provides canonical_smiles and activity_label; the bundled
-    assay splitters also use primary_assay_id.
+    assay splitters also use assay_ids, the full per-compound assay footprint.
     Model factories receive params and return a binary probabilistic classifier
     with fit, predict_proba and classes_ that can be serialized by joblib.
     Metrics receive (labels, scores, **params) and return a scalar.
@@ -158,14 +158,58 @@ def _random(
     return replace(result, n_scaffolds=0)
 
 
+def _assay_footprints(frame: Any) -> Any:
+    """The clean table's full assay footprint per row.
+
+    Raises rather than falling back to ``primary_assay_id``.  That fallback is what
+    the audit found: a modal identifier produces a partition that looks assay-disjoint,
+    reports zero group overlap, and is not assay-disjoint.  A loud failure is the only
+    safe behaviour for a table that cannot support the split it was asked for.
+    """
+    from dse.contracts.assays import ASSAY_SEPARATOR, ASSAY_SET_COLUMN
+
+    if ASSAY_SET_COLUMN not in frame.columns:
+        raise KeyError(
+            f"assay-grouped splitting needs the {ASSAY_SET_COLUMN!r} column (every assay "
+            "each compound was seen in). The table does not carry it; re-run stage 2 "
+            "(dse.ingest.clean) to produce it. primary_assay_id is not a substitute -- "
+            "see docs/AUDIT_FINDINGS.md."
+        )
+    footprints = frame[ASSAY_SET_COLUMN]
+
+    # A column of bare identifiers is indistinguishable from a footprint column on data
+    # where every compound really was seen in one assay, so shape alone cannot tell them
+    # apart. n_assays can: if it says some compound was seen in several assays and no
+    # footprint holds more than one, the set was collapsed somewhere upstream. That is
+    # provable, not heuristic, so it is an error rather than a warning.
+    if "n_assays" in frame.columns and len(frame):
+        multiple = bool((frame["n_assays"] > 1).any())
+        # regex=False matters: the separator "|" is regex alternation, and a regex search
+        # for it matches the empty string, so every row would look joined and the guard
+        # would never fire. Its own test caught exactly that.
+        joined = bool(
+            footprints.astype("object").fillna("").str.contains(ASSAY_SEPARATOR, regex=False).any()
+        )
+        if multiple and not joined:
+            raise ValueError(
+                f"{ASSAY_SET_COLUMN!r} holds one identifier per compound, but n_assays "
+                "reports compounds seen in several assays. The assay footprint was "
+                "collapsed upstream; grouping on it would not hold those assays out. "
+                "See docs/AUDIT_FINDINGS.md."
+            )
+    return footprints
+
+
 @register_splitter("assay_group")
 def _assay_group(
     frame: Any, fractions: tuple[float, float, float], seed: int, params: dict[str, Any]
 ) -> Any:
-    from dse.splits.grouped import assay_components, grouped_split
+    from dse.splits.grouped import assay_split
 
-    return grouped_split(
-        assay_components(frame["primary_assay_id"]),
+    # assay_split, not assay_components + grouped_split: the same partition, but it
+    # re-verifies against the raw identifiers rather than the labels it just produced.
+    return assay_split(
+        _assay_footprints(frame),
         fractions=fractions,
         seed=seed,
         labels=frame["activity_label"],
@@ -181,7 +225,7 @@ def _scaffold_assay(
 
     return scaffold_assay_split(
         _scaffolds(frame, **params),
-        frame["primary_assay_id"],
+        _assay_footprints(frame),
         fractions=fractions,
         seed=seed,
         labels=frame["activity_label"],
@@ -204,7 +248,11 @@ def _random_forest(params: dict[str, Any]) -> Any:
 
 @register_model("xgboost")
 def _xgboost(params: dict[str, Any]) -> Any:
-    from xgboost import XGBClassifier
+    # Imported from the defining module rather than the package root: ``xgboost``'s root does
+    # not re-export this name explicitly, so under mypy's strict no-implicit-reexport the
+    # shorter path is an error on some versions.  ``xgboost.sklearn`` is where the class is
+    # defined and is the documented module path.
+    from xgboost.sklearn import XGBClassifier
 
     return XGBClassifier(**params)
 

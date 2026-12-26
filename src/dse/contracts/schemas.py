@@ -203,7 +203,28 @@ class CleanBioactivitySchema(pa.DataFrameModel):
         isin=[str(source) for source in LabelSource], nullable=False
     )
     is_censored: Series[bool] = pa.Field(nullable=False)
+    assay_ids: Series[str] = pa.Field(nullable=True)
+    """Every assay the compound was seen in, sorted and ``|``-joined.
+
+    This is the column the grouped split and the cluster bootstrap are defined on.
+    It holds a *set*, not a label, so a consumer must take the connected components
+    of the compound-assay graph rather than treat each distinct string as one group;
+    :mod:`dse.contracts.assays` holds the encoding and
+    :func:`dse.splits.grouped.assay_components` the graph.
+
+    Null is allowed and means "no assay recorded", which is a singleton group rather
+    than membership of an unnamed shared one.
+    """
+
     primary_assay_id: Series[str] = pa.Field(nullable=True)
+    """Modal assay identifier, for reporting only.
+
+    **Not** a grouping key.  Collapsing a footprint to its mode makes compounds that
+    share a non-modal assay look unrelated, so a split built on this column does not
+    hold that assay out; ``docs/AUDIT_FINDINGS.md`` records the reproduction and the
+    scores it invalidated.  Group on ``assay_ids``.
+    """
+
     n_assays: Series[int] = pa.Field(ge=1, nullable=False)
     potency_derived: Series[bool] = pa.Field(nullable=False)
     """True when the point potency was computed from ``standard_value`` rather than
@@ -272,8 +293,54 @@ class EpidemiologySchema(pa.DataFrameModel):
         unique = ["disease_key", "region_code", "year"]
 
 
+class MarkerFrequencySchema(pa.DataFrameModel):
+    """Layer 3's output in the shape Layer 4 can consume: one row per allele, place, year.
+
+    :class:`EpidemiologySchema` carries a single ``resistance_fraction`` per region-year,
+    which is enough to colour a map and not enough to decide anything.  Layer 4 needs
+    ``pi`` *per drug component*, and a therapy's components are exposed to different genes:
+    artemisinin to ``pfk13``, the partner drug to ``pfmdr1`` or ``pfcrt``.  One scalar
+    cannot answer for both, so the two schemas coexist and this is the one
+    :mod:`dse.decision.assemble` reads.
+
+    ``denominator`` is required and must be at least one.  A frequency without the number
+    of parasites it was measured in is not a measurement -- 0.5 from two isolates and 0.5
+    from four hundred are different claims, and only the second should move a decision.
+    Nothing here enforces a minimum beyond one; it is recorded so a caller, and a reader,
+    can apply their own.
+    """
+
+    region_code: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2, "max_value": 8})
+    year: Series[int] = pa.Field(ge=EPI_YEAR_MIN, le=EPI_YEAR_MAX, nullable=False)
+    #: Gene symbol as the mechanism knowledge base spells it, e.g. ``pfk13``.
+    marker_gene: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2})
+    #: Allele as the knowledge base spells it, e.g. ``C580Y``.  Nullable for markers that
+    #: are not a codon change at all, such as a copy-number amplification.
+    mutation: Series[str] = pa.Field(nullable=True)
+    marker_frequency: Series[float] = pa.Field(ge=RESISTANCE_MIN, le=RESISTANCE_MAX, nullable=False)
+    #: Isolates successfully genotyped at this locus.
+    denominator: Series[int] = pa.Field(ge=1, nullable=False)
+    #: True when the row was filled from a neighbouring year, a parent region or a surface
+    #: rather than reported for this region and year.
+    is_imputed: Series[bool] = pa.Field(nullable=False)
+    source: Series[str] = pa.Field(nullable=False, str_length={"min_value": 2})
+
+    class Config:
+        strict = "filter"
+        coerce = True
+        unique = ["region_code", "year", "marker_gene", "mutation"]
+
+
 class JoinedDatasetSchema(pa.DataFrameModel):
-    """Stage 4 output: the modelling table.  One row per compound-disease-region triple."""
+    """Stage 4 output: the modelling table.  One row per compound-disease-region triple.
+
+    **Superseded; do not produce.**  One row per compound-region pair is the hundredfold
+    row inflation :mod:`dse.contracts.layers` exists to prevent -- it narrows every
+    bootstrap interval about tenfold and puts one compound in train and test at once.
+    Nothing in :mod:`dse` constructs it, and the join it describes happens at Layer 4
+    instead.  Kept for the same reason as :class:`PredictionResponse`: retiring a contract
+    in place says more than deleting it.  See decision D-21.
+    """
 
     inchikey: Series[str] = pa.Field(nullable=False)
     canonical_smiles: Series[str] = pa.Field(nullable=False)
@@ -362,7 +429,22 @@ class ProductionIndication(BaseModel):
 
 
 class PredictionResponse(BaseModel):
-    """The single public output of the system."""
+    """The proposal's single public output of the system. **Superseded; do not fill in.**
+
+    This shape promises one ``efficacy_probability`` with ``epidemiological_attributions``
+    beside ``chemical_attributions`` -- a single number blended across both kinds of
+    evidence.  The framework cannot compute that number, for two independent reasons:
+    epidemiological values cannot enter Layer 1's feature matrix
+    (:mod:`dse.contracts.layers`), and Layer 1's output cannot be converted into a failure
+    probability (``docs/EC50_CALIBRATION.md``).  The schema predates both findings.
+
+    Nothing in :mod:`dse` constructs it.  It is kept because its validators are exercised by
+    the contract tests and because retiring it in place is more informative than deleting it,
+    but a serving layer must be designed around Layer 4's three outcomes -- a probability, a
+    refusal, or a withheld verdict, each carrying its evidence -- with Layer 1's score
+    reported separately and labelled as the in-vitro triage figure it is.  See decision D-21
+    and ``docs/ARCHITECTURE_LAYERS.md``.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -635,6 +717,7 @@ __all__ = [
     "FeatureAttribution",
     "JoinedDatasetSchema",
     "LabelSource",
+    "MarkerFrequencySchema",
     "ModelCard",
     "PredictionRequest",
     "PredictionResponse",

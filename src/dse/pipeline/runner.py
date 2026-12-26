@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import joblib
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from dse.pipeline.config import CleaningSettings, MetricConfig, SplitRole, StudyConfig
@@ -105,6 +106,10 @@ class ModelScore:
     intervals: dict[str, dict[str, Any]]
 
 
+class IncompleteEvaluationError(RuntimeError):
+    """A partial evaluation was about to be reported as if it were whole."""
+
+
 @dataclass(frozen=True)
 class Evaluation:
     """Scores and fold diagnostics, with ranking restricted to reported protocols."""
@@ -132,6 +137,60 @@ class Evaluation:
         if metric not in scores[0].metrics:
             raise ValueError(f"Unknown ranking metric {metric!r}: {sorted(scores[0].metrics)}")
         return sorted(scores, key=lambda score: score.metrics[metric], reverse=descending)
+
+    @property
+    def complete(self) -> bool:
+        """True when every attempted regime and protocol produced scores."""
+        return not self.skipped
+
+    def require_complete(self, *, allow: Iterable[_Partition] = ()) -> None:
+        """Raise unless every attempted partition scored, naming those that did not.
+
+        ``scores`` is a plain mapping, so a caller that iterates it to build a results
+        table silently omits whatever was skipped: the table simply comes out shorter,
+        with nothing in it to say a protocol was attempted and failed.  A reader would
+        have to count rows against the configuration to notice, and nobody does.
+
+        A publisher should therefore call this before reporting, or pass the partitions
+        it knowingly accepts in ``allow``.  An infeasible grouping is often the correct
+        answer -- a regime whose compounds share too few assays cannot be split by assay,
+        and saying so is a finding -- but it has to be acknowledged in code, not left to
+        be inferred from an absence.
+        """
+        permitted = set(allow)
+        unacknowledged = {key: why for key, why in self.skipped.items() if key not in permitted}
+        if not unacknowledged:
+            return
+        detail = "; ".join(
+            f"{regime or 'all'}/{protocol}: {why}"
+            for (regime, protocol), why in sorted(
+                unacknowledged.items(), key=lambda item: (item[0][0] or "", item[0][1])
+            )
+        )
+        attempted = len(self.scores) + len(self.skipped)
+        raise IncompleteEvaluationError(
+            f"{len(unacknowledged)} of {attempted} attempted partitions produced no scores "
+            f"and were not acknowledged: {detail}"
+        )
+
+    def summary(self) -> dict[str, Any]:
+        """Scores and skips side by side, in one object, for reporting.
+
+        Publishing ``scores`` on its own is what hides a skipped protocol.  This keeps
+        the two together so that a report cannot carry the first without the second.
+        """
+        return {
+            "roles": dict(self.roles),
+            "scored": {
+                f"{regime or 'all'}/{protocol}": [score.model for score in models]
+                for (regime, protocol), models in self.scores.items()
+            },
+            "skipped": {
+                f"{regime or 'all'}/{protocol}": why
+                for (regime, protocol), why in self.skipped.items()
+            },
+            "complete": self.complete,
+        }
 
 
 @dataclass(frozen=True)
@@ -166,6 +225,30 @@ def _clean(frame: pd.DataFrame, study: str, settings: CleaningSettings) -> tuple
         settings.strip_salts,
     )
     return clean_bioactivity(frame, disease_key=study, config=config)
+
+
+def _bootstrap_clusters(frame: pd.DataFrame, column: str) -> npt.NDArray[np.int64]:
+    """Cluster labels for the cluster bootstrap, one per test row.
+
+    The assay-footprint column is a *set*, not a label, so its clusters are the
+    connected components of the compound-assay graph -- the same unit the grouped
+    split places atomically.  Factorising it instead would make two compounds that
+    share one assay but differ in another into separate clusters, and the interval
+    would be drawn as though their measurements were independent when the assay ICC
+    of 0.466 says they are not.  Any other column is a plain label and is factorised.
+    """
+    from dse.contracts.assays import ASSAY_SET_COLUMN
+
+    if column == ASSAY_SET_COLUMN:
+        from dse.splits.grouped import assay_components
+
+        return assay_components(frame[column])
+
+    groups, _ = pd.factorize(frame[column])
+    # Treat rows without a cluster identifier as distinct singletons.
+    missing = groups == -1
+    groups[missing] = -np.arange(1, int(missing.sum()) + 1)
+    return np.asarray(groups, dtype=np.int64)
 
 
 class Pipeline:
@@ -472,10 +555,7 @@ class Pipeline:
             groups = None
             if (bootstrap := self.config.evaluation.bootstrap) and bootstrap.group_column:
                 frame = data.frames[key[0]].iloc[splits.partitions[key].test_idx]
-                groups, _ = pd.factorize(frame[bootstrap.group_column])
-                # Treat rows without a cluster identifier as distinct singletons.
-                missing = groups == -1
-                groups[missing] = -np.arange(1, int(missing.sum()) + 1)
+                groups = _bootstrap_clusters(frame, bootstrap.group_column)
             scores[key] = [self._score(prediction, groups) for prediction in predictions]
             rows += sum(len(prediction.labels) for prediction in predictions)
         return Evaluation(roles, scores, trained.skipped), rows, rows

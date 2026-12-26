@@ -348,7 +348,7 @@ def test_bundled_splits_and_features_use_existing_engines() -> None:
         {
             "canonical_smiles": ["c1ccccc1", "c1ccncc1", "C1CCCCC1", "CCC", "CCN", "CCO"],
             "activity_label": [0, 1, 0, 1, 0, 1],
-            "primary_assay_id": ["a", "a", "b", "b", "c", "c"],
+            "assay_ids": ["a", "a|x", "b", "b", "c", "c"],
         }
     )
     feature = default_registry.get("featuriser", "ecfp_counts_rdkit")

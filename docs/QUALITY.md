@@ -50,6 +50,30 @@ Review coverage, external issues and the quality gate in the local dashboard. [C
 
 On an eligible private GitHub repository, enable GitHub Code Security and set the repository variable `DSE_ENABLE_CODEQL=1` to activate the separate workflow. SARIF remains available from lint regardless of CodeQL availability. [GitHub code scanning setup](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning)
 
+## Dependency advisories
+
+The runtime audit (`pip-audit` over `pyproject.toml`'s `dependencies`) is **blocking**: these are
+the packages the engine ships with. The development audit is advisory, for the reason its own
+workflow comment gives.
+
+Two advisories are currently accepted — `CVE-2026-92786` (lightgbm) and `CVE-2026-137940`
+(pillow). Both lack a fixed release and neither is reachable from this code. The reasoning, with
+the greps that establish it, is in
+[`scripts/quality/accepted_advisories.py`](../scripts/quality/accepted_advisories.py) and in
+decision D-23.
+
+**An exemption here cannot go stale silently.** A second CI step re-runs the audit with nothing
+ignored and fails the build if an accepted advisory gains a fix version, or stops firing at all
+and leaves a dead entry. To check it by hand:
+
+```bash
+pip-audit --skip-editable -r runtime-requirements.txt --format json --output runtime-audit.json
+python scripts/quality/accepted_advisories.py runtime-audit.json
+```
+
+Adding an entry means writing why the vulnerable path is not one this project enters. "No fix
+exists" explains why upgrading is not the answer; it is not by itself an acceptance.
+
 ## Deferred work
 
 - The FSM executes its reference model now. The engine state-vocabulary check activates when `PipelineState` is available. Testing engine stage transitions and rollback requires the runtime interface.

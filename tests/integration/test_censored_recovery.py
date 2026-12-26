@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 import pandas as pd
 import pytest
 
+from dse.contracts.assays import decode_assay_set
 from dse.contracts.schemas import LabelSource
 from dse.ingest.clean import (
     CensoredHandling,
@@ -380,7 +381,10 @@ def test_assay_footprint_is_recorded_for_the_grouped_split() -> None:
     )
     assert len(clean) == 1
     assert clean.iloc[0]["n_assays"] == 2
-    assert clean.iloc[0]["primary_assay_id"] == "A2"  # modal assay
+    assert clean.iloc[0]["primary_assay_id"] == "A2"  # modal assay, for reporting only
+    # The set, not just its size: a split grouped on the mode alone puts compounds
+    # that share A1 in different folds. See docs/AUDIT_FINDINGS.md.
+    assert decode_assay_set(clean.iloc[0]["assay_ids"]) == ["A1", "A2"]
 
 
 def test_report_accounts_for_every_input_row() -> None:

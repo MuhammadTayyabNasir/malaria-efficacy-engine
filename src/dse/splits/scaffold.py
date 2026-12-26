@@ -55,7 +55,7 @@ SplitStrategy = Literal[
     "stratified_scaffold",
     "random",
     # Phase 2, implemented in dse.splits.grouped.  A scaffold split does not control
-    # for assay provenance, and phase 1 measured an assay ICC of 0.57, so these exist
+    # for assay provenance, and phase 2 measured an assay ICC of 0.466, so these exist
     # to separate chemistry generalisation from laboratory generalisation.
     "assay_group",
     "scaffold_assay_group",

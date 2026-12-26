@@ -2,10 +2,12 @@
 
 Why this module exists
 ----------------------
-Phase 1 measured an **intraclass correlation of 0.570** for potency within assay: 57%
-of the variance in pChEMBL is explained by *which assay a record came from* rather than
-by the compound.  For reference, an ICC above roughly 0.3 is normally treated as a
-serious confounder.
+Phase 2 measured an **intraclass correlation of 0.466** for potency within assay
+(``artifacts/phase2/remeasured.json``): 47% of the variance in pChEMBL is explained by
+*which assay a record came from* rather than by the compound.  For reference, an ICC
+above roughly 0.3 is normally treated as a serious confounder.  The ICC itself is
+computed from the raw ``assay_id`` column, so it is not affected by the modal-column
+defect in ``docs/AUDIT_FINDINGS.md``.
 
 A Bemis-Murcko scaffold split does nothing about this.  It guarantees that no scaffold
 appears on both sides of the boundary, which controls for chemical similarity -- and
@@ -29,8 +31,9 @@ indivisible blocks the partition is built from.
 The cost, which must be reported
 --------------------------------
 Connectivity is transitive, and transitive closure over a large public dataset tends to
-produce one giant component.  If the largest component holds more than the test
-fraction, no respecting partition exists.  That is a property of the data, not a
+produce one giant component.  If the largest component will not fit inside the *largest*
+requested fold -- the training fold, at the default fractions -- no respecting partition
+exists.  That is a property of the data, not a
 failure of the code, so :class:`InfeasibleGroupingError` names the number rather than
 silently falling back to a split that leaks.  :func:`grouped_split` always reports
 ``largest_group_fraction`` so the constraint is visible even when it is satisfied.
@@ -46,6 +49,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from dse.contracts.assays import decode_assay_set
 from dse.splits.scaffold import (
     DEFAULT_FRACTIONS,
     SplitResult,
@@ -57,9 +61,11 @@ logger = logging.getLogger(__name__)
 
 IntArray = npt.NDArray[np.int64]
 
-#: Fraction of the dataset above which a single group makes the split infeasible.
-#: A group larger than the smallest requested fold cannot be placed without either
-#: overflowing that fold or emptying it.
+#: Multiplier on the largest requested fold, above which one group makes the split
+#: infeasible.  A group that does not fit in the largest fold cannot be placed at all;
+#: at 1.0 a group is refused exactly when it exceeds that fold.  Note that a group may
+#: fit and still be useless: between roughly half the data and that bound the split is
+#: feasible but ``grouping_is_degenerate``, which is logged as unquotable.
 FEASIBILITY_MARGIN: Final[float] = 1.0
 
 
@@ -147,11 +153,26 @@ def shared_key_components(keys_per_item: Sequence[Iterable[str]]) -> IntArray:
 
 
 def assay_components(
-    assay_ids: pd.Series | Sequence[str | None],
+    assay_ids: pd.Series | Sequence[object],
     *,
     extra_keys: pd.Series | Sequence[str | None] | None = None,
 ) -> IntArray:
-    """Component labels from a single assay identifier per compound.
+    """Component labels from the **full assay footprint** of each compound.
+
+    Each item is every assay that compound was seen in: the clean table's
+    ``assay_ids`` column (sorted and ``|``-joined; see :mod:`dse.contracts.assays`),
+    or any collection of identifiers.  A bare identifier is accepted and treated as a
+    footprint of one, so callers holding a single-assay column still work -- but see
+    below for why that is not the same split.
+
+    Passing one assay per compound is not a weaker version of this; it is a different
+    and wrong grouping.  If compounds *A*, *B* and *C* were each seen in assay *X*
+    plus one assay of their own, their footprints make them one component, while their
+    modal identifiers make them three -- so *X* straddles the fold boundary and the
+    leak this module exists to prevent happens anyway.  Worse, it happens invisibly:
+    :func:`group_overlap` compares component labels and whole components are placed
+    atomically, so it returns zero either way and cannot detect it.  The reproduction
+    is in ``docs/AUDIT_FINDINGS.md``.
 
     ``extra_keys`` adds a second relation to the same graph -- pass scaffolds to get a
     split that controls for chemistry *and* provenance simultaneously.  The keys are
@@ -166,10 +187,8 @@ def assay_components(
         )
 
     keys_per_item: list[list[str]] = []
-    for assay, extra in zip(assays, extras, strict=True):
-        keys: list[str] = []
-        if assay is not None and not pd.isna(assay) and str(assay) != "":
-            keys.append(f"assay:{assay}")
+    for footprint, extra in zip(assays, extras, strict=True):
+        keys: list[str] = [f"assay:{assay}" for assay in decode_assay_set(footprint)]
         if extra is not None and not pd.isna(extra) and str(extra) != "":
             keys.append(f"group:{extra}")
         keys_per_item.append(keys)
@@ -335,9 +354,74 @@ def _log_grouped(result: SplitResult, labels: pd.Series | Sequence[float] | None
         logger.info("  positive rate train/valid/test: %s", balance)
 
 
+def assay_overlap(
+    footprints: pd.Series | Sequence[object], folds: Sequence[Sequence[int]]
+) -> set[str]:
+    """Assay identifiers that appear in more than one fold, read from the footprints.
+
+    The check :func:`group_overlap` cannot perform.  That one compares component labels,
+    and whole components are placed atomically by the partitioner, so it is zero for any
+    labelling whatsoever -- including a labelling built from the wrong column.  This
+    decodes the raw identifiers instead and asks the question the evaluation actually
+    rests on.  ``folds`` holds positional indices into ``footprints``.
+    """
+    values = list(footprints)
+    per_fold = [{a for i in fold for a in decode_assay_set(values[i])} for fold in folds]
+    leaked: set[str] = set()
+    for i, left in enumerate(per_fold):
+        for right in per_fold[i + 1 :]:
+            leaked |= left & right
+    return leaked
+
+
+def _verify_assay_disjoint(footprints: pd.Series | Sequence[object], result: SplitResult) -> None:
+    """Re-verify the assay invariant from the raw identifiers, independently.
+
+    The scaffold variant has always re-checked scaffolds from their raw strings because
+    "this is the property the evaluation rests on, so it is measured".  The assay
+    invariant had no such check, and that is the one that failed; this closes the gap.
+    """
+    folds = [result.train_idx.tolist(), result.valid_idx.tolist(), result.test_idx.tolist()]
+    leaked = assay_overlap(footprints, folds)
+    if leaked:  # pragma: no cover - defensive
+        raise AssertionError(
+            f"{result.strategy} leaked {len(leaked)} assays across folds: "
+            f"{sorted(leaked)[:5]}. The partition is not assay-disjoint and its score "
+            "must not be reported as one."
+        )
+
+
+def assay_split(
+    footprints: pd.Series | Sequence[object],
+    *,
+    fractions: tuple[float, float, float] = DEFAULT_FRACTIONS,
+    seed: int | None = 42,
+    labels: pd.Series | Sequence[float] | None = None,
+    **kwargs: object,
+) -> SplitResult:
+    """Split by assay provenance, then verify the result against the raw identifiers.
+
+    The supported entry point for an assay-grouped split.  Composing
+    :func:`assay_components` with :func:`grouped_split` by hand gives the same partition
+    but skips the verification, which is how a grouping built from the wrong column went
+    unnoticed through a full phase of results.
+    """
+    components = assay_components(footprints)
+    result = grouped_split(
+        components,
+        fractions=fractions,
+        seed=seed,
+        strategy="assay_group",
+        labels=labels,
+        **kwargs,
+    )
+    _verify_assay_disjoint(footprints, result)
+    return result
+
+
 def scaffold_assay_split(
     scaffolds: pd.Series | Sequence[str],
-    assay_ids: pd.Series | Sequence[str | None],
+    assay_ids: pd.Series | Sequence[object],
     *,
     fractions: tuple[float, float, float] = DEFAULT_FRACTIONS,
     seed: int | None = 42,
@@ -372,6 +456,8 @@ def scaffold_assay_split(
             leaked |= left & right
     if leaked:  # pragma: no cover - defensive
         raise AssertionError(f"scaffold_assay_split leaked {len(leaked)} scaffolds across folds")
+    # The assay invariant gets the same independent re-check, for the same reason.
+    _verify_assay_disjoint(assay_ids, result)
     return result
 
 
@@ -379,6 +465,8 @@ __all__ = [
     "FEASIBILITY_MARGIN",
     "InfeasibleGroupingError",
     "assay_components",
+    "assay_overlap",
+    "assay_split",
     "group_overlap",
     "grouped_split",
     "scaffold_assay_split",

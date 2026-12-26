@@ -277,10 +277,20 @@ temporal split anywhere in its methods. The 0.900 AUROC is therefore a *random-s
 
 ### What this does to the comparison
 
+> **The assay-grouped row is withdrawn, 22 December 2026** — it was not assay-disjoint;
+> see `AUDIT_FINDINGS.md`. The scaffold and random point estimates stand, and the
+> argument below rests on those; their *intervals* were clustered on the same withdrawn
+> identifier and are too narrow.
+>
+> The random-split row also said LightGBM. It is **XGBoost** (0.87207; LightGBM scored
+> 0.86279 on that split), corrected the same day. The number was right, the attribution
+> was not — and this is the row the whole comparison below rests on.
+
+
 | | Protocol | AUROC |
 |---|---|---|
 | MalariaFlow, best model (FP-GNN) | random 10-fold | 0.900 |
-| Ours, best model (LightGBM) | **random** (leakage reference) | 0.872 |
+| Ours, best model (XGBoost) | **random** (leakage reference) | 0.872 |
 | Ours, best model (LightGBM) | **scaffold** | 0.827 |
 | Ours, best model (LightGBM) | **assay-grouped** | 0.816 |
 
