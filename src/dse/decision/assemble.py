@@ -46,6 +46,8 @@ The caller supplies ``phi_wild_type`` and ``phi_marker`` with a :class:`~dse.dec
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Final
 
 import pandas as pd
@@ -64,7 +66,9 @@ __all__ = [
     "ACCEPTED_STRENGTHS",
     "STRENGTH_BASIS",
     "AssemblyError",
+    "ComponentMarker",
     "assemble_component",
+    "resolve_component_marker",
 ]
 
 
@@ -181,6 +185,79 @@ def _direction_is_inverted(usable: pd.DataFrame, drug_name: str, gene: str) -> b
             "component by hand."
         )
     return inverted
+
+
+@dataclass(frozen=True)
+class ComponentMarker:
+    """Which marker a drug may be read from, and which way round it points.
+
+    Returned by :func:`resolve_component_marker` so that a caller outside
+    :func:`assemble_component` -- the Layer 3 back-test is the one that exists -- resolves
+    a drug to a gene through the knowledge base instead of writing the pairing down by
+    hand.  A hand-written mapping is how ``pfmdr1`` copy number, which the knowledge base
+    grades for **mefloquine**, came to stand for lumefantrine; see ``docs/REVIEW_PR8.md``.
+    """
+
+    drug_name: str
+    gene: str
+    inverted: bool
+    """True when the **wild-type** class is the one carrying the elevated ``phi``."""
+
+    kinds: frozenset[str]
+    """The ``mutation_kind`` values the knowledge base grades for this drug and gene."""
+
+
+def resolve_component_marker(
+    drug_name: str,
+    *,
+    markers: pd.DataFrame,
+    accepted_strengths: frozenset[str] | None = None,
+    measured_kinds: Mapping[str, str] | None = None,
+) -> ComponentMarker:
+    """The one gene a drug may be read from, or a refusal naming why there is none.
+
+    This is :func:`assemble_component`'s first three steps, exposed so that nothing else
+    has to repeat them.  It refuses on exactly the same grounds: a drug the knowledge base
+    says nothing about, a drug whose markers are all graded below
+    ``accepted_strengths``, a drug exposed to more than one gene, and a drug whose markers
+    point both ways at once.
+
+    ``measured_kinds`` adds the check a data source needs and the knowledge base cannot
+    make alone: it maps a gene to the ``mutation_kind`` that source actually *measures*.
+    A gene can be graded for one drug as a point mutation and for another as copy number,
+    and a frequency table keyed by gene alone cannot tell them apart.  The WHO Malaria
+    Threats Map measures ``pfmdr1`` only as copy number -- which the knowledge base grades
+    for mefloquine -- while grading lumefantrine and amodiaquine against ``pfmdr1`` point
+    mutations that the download does not carry.  Without this check a gene symbol matches,
+    the join succeeds, and one drug's marker stands in for another's.
+    """
+    accepted = ACCEPTED_STRENGTHS if accepted_strengths is None else accepted_strengths
+    unknown = sorted(accepted - set(STRENGTH_BASIS))
+    if unknown:
+        raise ValueError(f"not strengths the knowledge base uses: {unknown}")
+    usable = _accepted_markers(markers, drug_name, accepted)
+    gene = _single_gene(usable, drug_name)
+    inverted = _direction_is_inverted(usable, drug_name, gene)
+    kinds = frozenset(str(item) for item in set(usable["mutation_kind"]))
+    if measured_kinds is not None:
+        measured = measured_kinds.get(gene)
+        if measured is None:
+            raise AssemblyError(
+                f"{drug_name!r} is read from {gene}, which this source does not measure. "
+                f"It measures {sorted(measured_kinds)}. A gene it does not carry is a gap "
+                "in the source, and filling it from another gene would answer a different "
+                "question."
+            )
+        if measured not in kinds:
+            raise AssemblyError(
+                f"this source measures {gene} as {measured!r}, but the knowledge base "
+                f"grades {drug_name!r} against {gene} as {sorted(kinds)}. The same gene is "
+                "graded for different drugs by different kinds of change -- a point "
+                "mutation and a change in copy number are different mechanisms and "
+                "different markers -- so a frequency keyed by gene alone would let one "
+                "drug's marker stand in for another's."
+            )
+    return ComponentMarker(drug_name=drug_name, gene=gene, inverted=inverted, kinds=kinds)
 
 
 def _marker_mass(

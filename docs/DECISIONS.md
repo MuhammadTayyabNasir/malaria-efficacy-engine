@@ -1118,3 +1118,111 @@ numbers that nothing checked.
 figure in `WHO_THREATS_MAP.md` §5 from `data/who/`, with the allele set, the follow-up and
 both ceilings spelled out in the test because the result moves with all of them and no
 document had named any of them.
+
+---
+
+## D-28 — The back-test reports that Layer 3 is undecided, and that is published as it stands
+
+**Date:** 2026-12-27
+**Status:** accepted
+**Revised:** 2026-12-27, after the review in `docs/REVIEW_PR8.md`. The first version of this
+decision accepted a *negative* result. The review showed that result came from a component
+the architecture refuses, so the decision below is about the corrected one. The original
+wording is in the branch history; it is not restated here, because the thing worth keeping
+from it is the rule, not the number.
+
+### The decision
+
+The held-out back-test is published with its result intact, whichever direction that result
+points. No reparameterisation, therapy subset, fold count, patient floor or band edge is to
+be searched for one that moves the sign, in either direction. The corrected result is that
+the test **could not decide**: on `pfk13` alone, the only marker the knowledge base lets
+either therapy be read from, the model is indistinguishable from the pooled failure rate.
+
+- Artemether-lumefantrine, 400 arms, 49 countries: −0.00179 [−0.00728, +0.00143]
+- Artesunate-amodiaquine, 167 arms, 30 countries: +0.00057 [−0.00106, +0.00287]
+
+Both intervals contain zero; the model is ahead under two of eight fold assignments for each
+therapy. That is the finding.
+
+### Why
+
+The design was written in `docs/BACKTEST_DESIGN.md` section 6 before the test ran, and
+commitment 5 said in advance: if adding epidemiology does not beat the pooled mean, that is
+the finding. It does not beat it. What the first version of this decision then did was
+report that it *loses*, which the evidence did not support either — and the number it quoted
+was produced by reading mefloquine's marker as lumefantrine's.
+
+So the rule has two halves now, and the second was learned the hard way:
+
+1. **Do not change the design to flatter the answer.** That was the original decision and it
+   stands.
+2. **Do not accept an unflattering answer more readily than a flattering one.** A negative
+   result feels like integrity and is therefore the one that gets published without being
+   checked. This one went out with no uncertainty interval, one arbitrary fold assignment,
+   a parameter resting on its ceiling printed as an estimate, and a component the project's
+   own `assemble_component` had always refused. Every one of those would have been caught by
+   the scrutiny a *positive* result would have received.
+
+### What follows
+
+- `docs/BACKTEST_DESIGN.md` section 8.5 is the list of claims this project may make about
+  efficacy. Nothing outside it goes in the report, the paper or a slide. In particular,
+  neither "Layer 3 beats the pooled rate" nor "Layer 3 loses to it" is on that list.
+- Every score this test reports carries a country-clustered interval, and a difference whose
+  interval contains zero is reported as **undecided** rather than by its sign. A difference
+  in the fifth decimal place with no interval is not a result.
+- The next change is still to give Layer 3 the covariates it has never had — transmission
+  intensity, standing water, vector abundance, seasonality, prior drug pressure — and re-run
+  **this same test against this same baseline**, unchanged. Alongside it, a source that
+  measures `pfmdr1` N86/N86Y and `pfcrt` codons would make the partner component readable at
+  all, which this download does not.
+- Supersedes nothing. Extends [D-25](#d-25): half of `phi` was measured and half assumed,
+  and this is what the measured half can and cannot support.
+
+---
+
+## D-29 — A layer boundary is only enforced where it is checked, so the back-test asks Layer 2
+
+**Date:** 2026-12-27
+**Status:** accepted
+
+### The decision
+
+Nothing outside `dse.decision.assemble` may write down which gene stands for which drug. The
+back-test resolves its components through
+`dse.decision.assemble.resolve_component_marker`, and a source that supplies frequencies
+must also declare what kind of change it measured, so the resolver can refuse a gene symbol
+that matches for the wrong reason.
+
+### Why
+
+Twice now a back-test anomaly has turned out to be a question the architecture was built to
+reject, and twice the architecture was bypassed by a dictionary in a script:
+
+- `pfk13` applied to atovaquone-proguanil, which does not act through the artemisinin
+  pathway (`BACKTEST_DESIGN.md` section 4).
+- `pfmdr1` **copy number** applied to lumefantrine, which the knowledge base grades for
+  mefloquine, while grading lumefantrine against a point mutation the download does not
+  carry (`REVIEW_PR8.md` F1).
+
+`assemble_component` refuses both. Its docstring says so in as many words: *"the partner
+drugs' markers are graded `yet_to_be_validated`, so the partner component refuses."* The
+refusal was there, was correct, was documented, and was simply not asked. A rule that lives
+in one function protects one call site; the DFG check exists because the Layer 3 to Layer 1
+boundary needed the same treatment, and this is the Layer 2 to Layer 3 form of it.
+
+The measured-kind check is the part the knowledge base could not do alone. The same gene is
+graded for different drugs by different kinds of change — `pfmdr1` copy number for
+mefloquine, `pfmdr1` codons for the partner drugs — and a frequency table keyed by gene
+carries no way to tell them apart. Without it, the symbol matches, the join succeeds, and one
+drug's marker answers for another's with nothing raised anywhere.
+
+### What follows
+
+- `who_threats_map.MEASURED_MUTATION_KIND` is derived from `MM_TYPE_TO_GENE` and
+  `AMPLIFICATION_TYPES`, so a download that starts carrying `pfmdr1` codons updates it by
+  updating those, rather than by someone remembering.
+- A new Layer 3 source declares its measured kinds in the same shape or it is not joined.
+- Refusals are printed, with WHO's own reason, rather than being a silent empty result. "No
+  readable marker" is an output of this framework, not a failure of it.

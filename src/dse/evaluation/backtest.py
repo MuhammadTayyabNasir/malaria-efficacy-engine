@@ -38,16 +38,33 @@ Write ``a_c = phi_c,wt`` and ``r_c = phi_c,mut / phi_c,wt``.  Then::
 
     F = (prod_c a_c) * prod_c (1 + (r_c - 1) * pi_c)
 
-and the consequence matters more than the algebra: where every ``pi_c`` is zero, the data
-constrain only the **product** of the wild-type failure probabilities.  No amount of this
-evidence can separate ``phi_artemisinin,wt`` from ``phi_partner,wt`` -- an arm reports one
-outcome, not one per component.  A fit that returned both separately would be reporting the
-optimiser's starting point as a measurement.
+and the consequence matters more than the algebra: ``F`` depends on the individual
+``a_c`` **only** through their product, at every value of ``pi``, not merely where ``pi``
+is zero.  No amount of this evidence can separate ``phi_artemisinin,wt`` from
+``phi_partner,wt`` -- an arm reports one outcome, not one per component.  A fit that
+returned both separately would be reporting the optimiser's starting point as a
+measurement.
 
 So the parameters here are the ones the data identify: ``product_wild_type`` for the whole
 therapy and one ``ratio`` per component.  The factors are left unseparated and said to be
 unseparated.  Monotherapy arms would break the degeneracy -- there are 9 of them, 488
 patients -- which is noted as a route, not used as one.
+
+One further degeneracy follows from the same algebra and is **not** a property of the data,
+which matters because a review of PR #8 found it being read as one.  Substituting
+``pi_c -> 1 - pi_c`` gives::
+
+    P * (1 + (r - 1)(1 - pi)) = (P * r) * (1 + (1/r - 1) * pi)
+
+so reading a component in the opposite direction is an exact reparameterisation of the same
+model: ``P -> P * r`` and ``r -> 1/r``, with the likelihood, every prediction and every
+score unchanged.  The ``inverted`` argument of :func:`assemble_arms` therefore cannot make
+a single-therapy fit better or worse.  What it does change is which parameter is well
+conditioned -- where ``pi`` sits near one, ``P`` and ``r`` are nearly aliased and the
+reported ratio wanders -- and whether :data:`RATIO_CEILING` binds, since a ratio of 50
+in one direction is a ratio of 0.02 in the other.  Orientation still matters for the
+*meaning* of the number, and across pooled therapies it matters for the fit; within one
+therapy it is a change of coordinates and must not be reported as a correction to a score.
 """
 
 from __future__ import annotations
@@ -64,6 +81,8 @@ import numpy.typing as npt
 import pandas as pd
 from scipy.optimize import minimize
 
+from dse.decision.assemble import ComponentMarker, resolve_component_marker
+
 logger = logging.getLogger(__name__)
 
 FloatArray = npt.NDArray[np.float64]
@@ -73,12 +92,15 @@ __all__ = [
     "BacktestResult",
     "CalibrationBin",
     "PhiFit",
+    "ScoreDifference",
     "assemble_arms",
     "calibration_table",
     "fit_failure_model",
     "predict_failure",
+    "readable_components",
     "region_folds",
     "run_backtest",
+    "score_difference",
 ]
 
 MINIMUM_TRAIN_REGIONS: Final[int] = 5
@@ -88,13 +110,59 @@ exist."""
 
 RATIO_CEILING: Final[float] = 50.0
 """Upper bound on ``phi_mut / phi_wt``.  Not a belief about biology -- a guard against an
-optimiser running to infinity on a cell with no resistant arms, which would be reported as
-a finding if left unbounded."""
+optimiser running to infinity on a cell with no resistant arms.
+
+It is a bound, so a fit may rest on it, and a fit resting on a bound is not an estimate of
+anything: the likelihood is still rising where the bound stops it.  :attr:`PhiFit.at_bound`
+names every parameter in that state, because the alternative -- which PR #8 shipped -- is a
+boundary solution printed beside interior ones with nothing to tell them apart.  The bound
+was reached in one of five artemether-lumefantrine folds, so it is load-bearing rather than
+decorative."""
 
 
 # --------------------------------------------------------------------------------------
 # Assembling the evidence
 # --------------------------------------------------------------------------------------
+
+
+def readable_components(
+    drug_names: Sequence[str],
+    *,
+    markers: pd.DataFrame,
+    measured_kinds: Mapping[str, str],
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """Which gene stands for each component, and which of them read the wild type as risk.
+
+    The back-test used to take both of those as arguments and the runner wrote them down by
+    hand.  That is how ``pfmdr1`` **copy number** came to stand for lumefantrine: the
+    knowledge base grades copy number for *mefloquine*, and grades lumefantrine against
+    ``pfmdr1`` N86, a point mutation the WHO download does not carry.  The gene symbol
+    matched, the join succeeded, and one drug's marker answered for another's -- the same
+    class of error as applying ``pfk13`` to atovaquone-proguanil, which
+    ``docs/BACKTEST_DESIGN.md`` section 4 records, one layer further in.
+
+    So the pairing is resolved through :func:`dse.decision.assemble.resolve_component_marker`
+    instead, against the same accepted strengths ``assemble_component`` uses, and the
+    measured kind is checked too.  A drug it refuses is refused here: WHO grades no marker
+    for lumefantrine or amodiaquine above ``yet_to_be_validated`` and restated that in 2022,
+    so those components cannot be read at all, and saying so is the correct output rather
+    than a limitation to work around.
+
+    Raises
+    ------
+    dse.decision.assemble.AssemblyError
+        Naming the drug and why its marker cannot stand for it.
+    """
+    genes: dict[str, str] = {}
+    inverted: list[str] = []
+    for drug_name in drug_names:
+        resolved: ComponentMarker = resolve_component_marker(
+            drug_name, markers=markers, measured_kinds=measured_kinds
+        )
+        genes[drug_name] = resolved.gene
+        if resolved.inverted:
+            inverted.append(drug_name)
+    return genes, tuple(inverted)
 
 
 @dataclass(frozen=True)
@@ -270,10 +338,19 @@ class PhiFit:
     log_likelihood: float
     regions: tuple[str, ...]
     converged: bool
+    at_bound: tuple[str, ...] = ()
+    """Parameters resting on a bound, which are not estimates.
+
+    L-BFGS-B reports success at a boundary optimum, so ``converged`` alone cannot tell a
+    fitted ratio from one the bound stopped.  Named rather than counted so a reader knows
+    *which* number to disbelieve.
+    """
 
     def describe(self) -> str:
         parts = ", ".join(f"{name} x{ratio:.2f}" for name, ratio in sorted(self.ratios.items()))
         state = "" if self.converged else " [DID NOT CONVERGE]"
+        if self.at_bound:
+            state += f" [AT BOUND: {', '.join(self.at_bound)}]"
         return (
             f"wild-type product {self.product_wild_type:.4f} ({parts}) "
             f"from {len(self.regions)} regions{state}"
@@ -325,6 +402,17 @@ def fit_failure_model(arms: pd.DataFrame, components: Sequence[str]) -> PhiFit:
     start = np.array([math.log(pooled)] + [1.0] * len(components), dtype=np.float64)
     bounds = [(math.log(1e-6), math.log(0.999))] + [(0.0, RATIO_CEILING)] * len(components)
     result = minimize(negative_log_likelihood, start, method="L-BFGS-B", bounds=bounds)
+    names = ["product_wild_type", *components]
+    at_bound = tuple(
+        name
+        for name, value, (low, high) in zip(names, result.x, bounds, strict=True)
+        if math.isclose(value, low, abs_tol=1e-8) or math.isclose(value, high, abs_tol=1e-8)
+    )
+    if at_bound:
+        # A boundary optimum is where the likelihood was still rising when the bound
+        # stopped it, so the number is the bound and not a measurement. Said out loud
+        # because L-BFGS-B calls it a success and nothing else would distinguish it.
+        logger.warning("the failure-model fit rests on a bound for %s", ", ".join(at_bound))
     if not result.success:
         # Reported, never hidden. A fit that did not converge is a result about the data,
         # and silently returning its last iterate is how that gets lost.
@@ -335,6 +423,7 @@ def fit_failure_model(arms: pd.DataFrame, components: Sequence[str]) -> PhiFit:
         log_likelihood=-float(result.fun),
         regions=tuple(sorted(arms["region_code"].unique())),
         converged=bool(result.success),
+        at_bound=at_bound,
     )
 
 
@@ -411,7 +500,7 @@ def calibration_table(
     summary statistic averages that away with the cases where confidence was earned.
     """
     patients = np.asarray(arms["patients"], dtype=np.float64)
-    failures = np.asarray(arms["failures"], dtype=np.float64)
+    failures = _observed_failures(arms)
     out: list[CalibrationBin] = []
     for low, high in pairwise(edges):
         mask = (predicted >= low) & (predicted < high)
@@ -431,19 +520,116 @@ def calibration_table(
     return tuple(out)
 
 
+def _observed_failures(arms: pd.DataFrame) -> FloatArray:
+    """What actually happened, from the **published rate** rather than the rounded count.
+
+    ``assemble_arms`` rounds the rate to a whole number of cases because the likelihood it
+    is fitted with is binomial and a binomial wants a count.  Scoring does not: the log
+    score and the Brier score are both well defined on the rate, the binomial coefficient
+    is constant across the models being compared and cancels, and the rate is the datum
+    WHO published.  Using the rounded count here instead left
+    :func:`calibration_table` reporting a different observation from :func:`_brier` -- a
+    0.3% disagreement on this download, below any reported precision, but two numbers
+    answering one question with different answers.
+    """
+    patients = np.asarray(arms["patients"], dtype=np.float64)
+    return np.asarray(arms["failure_rate"], dtype=np.float64) * patients
+
+
+def _per_patient_log_likelihood(predicted: FloatArray, arms: pd.DataFrame) -> FloatArray:
+    """Per-arm log-likelihood, not yet divided by anything.  Kept separable so the
+    region-clustered interval can resample arms without recomputing the model."""
+    p = np.clip(predicted, 1e-9, 1.0 - 1e-9)
+    failures = _observed_failures(arms)
+    patients = np.asarray(arms["patients"], dtype=np.float64)
+    out: FloatArray = failures * np.log(p) + (patients - failures) * np.log1p(-p)
+    return out
+
+
 def _log_score(predicted: FloatArray, arms: pd.DataFrame) -> float:
     """Mean per-patient log-likelihood. Higher is better; it is comparable across models."""
-    p = np.clip(predicted, 1e-9, 1.0 - 1e-9)
-    failures = np.asarray(arms["failures"], dtype=np.float64)
     patients = np.asarray(arms["patients"], dtype=np.float64)
-    total = float(np.sum(failures * np.log(p) + (patients - failures) * np.log1p(-p)))
-    return total / float(patients.sum())
+    return float(_per_patient_log_likelihood(predicted, arms).sum()) / float(patients.sum())
 
 
 def _brier(predicted: FloatArray, arms: pd.DataFrame) -> float:
     patients = np.asarray(arms["patients"], dtype=np.float64)
     observed = np.asarray(arms["failure_rate"], dtype=np.float64)
     return float(np.sum(patients * (predicted - observed) ** 2) / patients.sum())
+
+
+@dataclass(frozen=True)
+class ScoreDifference:
+    """Model minus baseline in per-patient log score, with how far that could be luck.
+
+    A difference in the fifth decimal place reported without an interval is the shape of a
+    result rather than one.  The interval resamples **countries**, not arms, because arms
+    of one country share its resistance, its treatment policy, its season and its
+    surveillance effort: resampling arms would treat 152 arms as 152 independent facts and
+    narrow this about as much as the leak the region split exists to prevent.
+    """
+
+    difference: float
+    low: float
+    high: float
+    model_better: float
+    """Share of resamples in which the model scored better.  Not a p-value."""
+
+    resamples: int
+
+    @property
+    def decided(self) -> bool:
+        """Whether the interval excludes zero at all -- whether either side won."""
+        return self.low > 0.0 or self.high < 0.0
+
+    def describe(self) -> str:
+        verdict = (
+            ("model" if self.difference > 0 else "baseline") + " wins"
+            if self.decided
+            else "undecided"
+        )
+        return (
+            f"difference {self.difference:+.5f} "
+            f"[{self.low:+.5f}, {self.high:+.5f}] over {self.resamples} "
+            f"country resamples -- {verdict}"
+        )
+
+
+def score_difference(
+    model: FloatArray,
+    baseline: FloatArray,
+    arms: pd.DataFrame,
+    *,
+    seed: int = 7,
+    resamples: int = 4000,
+) -> ScoreDifference:
+    """Paired model-minus-baseline log score with a country-clustered bootstrap interval."""
+    if resamples < 1:
+        raise ValueError("an interval needs at least one resample")
+    model_ll = _per_patient_log_likelihood(model, arms)
+    baseline_ll = _per_patient_log_likelihood(baseline, arms)
+    patients = np.asarray(arms["patients"], dtype=np.float64)
+    codes = np.asarray(arms["region_code"], dtype=object)
+    difference = float(model_ll.sum() - baseline_ll.sum()) / float(patients.sum())
+
+    where = {code: np.flatnonzero(codes == code) for code in np.unique(codes)}
+    keys = np.array(sorted(where), dtype=object)
+    rng = np.random.default_rng(seed)
+    draws = np.empty(resamples, dtype=np.float64)
+    for index in range(resamples):
+        picked = rng.choice(len(keys), size=len(keys), replace=True)
+        rows = np.concatenate([where[keys[item]] for item in picked])
+        draws[index] = float(model_ll[rows].sum() - baseline_ll[rows].sum()) / float(
+            patients[rows].sum()
+        )
+    low, high = (float(value) for value in np.percentile(draws, [2.5, 97.5]))
+    return ScoreDifference(
+        difference=difference,
+        low=low,
+        high=high,
+        model_better=float(np.mean(draws > 0.0)),
+        resamples=resamples,
+    )
 
 
 @dataclass(frozen=True)
@@ -458,6 +644,7 @@ class BacktestResult:
     baseline_log_score: float
     model_brier: float
     baseline_brier: float
+    difference: ScoreDifference
     calibration: tuple[CalibrationBin, ...]
     fits: tuple[PhiFit, ...]
     held_out_by_fold: tuple[tuple[str, ...], ...]
@@ -472,19 +659,30 @@ class BacktestResult:
 
     @property
     def beats_baseline(self) -> bool:
-        """Whether knowing what circulates here helped at all, on held-out countries."""
+        """Whether the point estimate came out ahead -- which is **not** whether it won.
+
+        Read :attr:`difference` instead wherever the answer is going to be stated.  The
+        sign of a difference in the fifth decimal place turns over between random fold
+        assignments; ``difference.decided`` is the question of whether anything was shown.
+        """
         return self.model_log_score > self.baseline_log_score
 
     def describe(self) -> str:
-        verdict = "BEATS" if self.beats_baseline else "DOES NOT BEAT"
+        if not self.difference.decided:
+            verdict = "IS INDISTINGUISHABLE FROM"
+        else:
+            verdict = "BEATS" if self.beats_baseline else "DOES NOT BEAT"
         return (
             f"{self.arms} held-out arms, {self.patients} patients, {self.regions} regions, "
             f"{self.folds} folds: log score {self.model_log_score:.5f} vs baseline "
-            f"{self.baseline_log_score:.5f} -- Layer 3 {verdict} the pooled rate"
+            f"{self.baseline_log_score:.5f} -- Layer 3 {verdict} the pooled rate "
+            f"({self.difference.describe()})"
         )
 
 
-def run_backtest(table: ArmTable, *, folds: int = 5, seed: int = 42) -> BacktestResult:
+def run_backtest(
+    table: ArmTable, *, folds: int = 5, seed: int = 42, resamples: int = 4000
+) -> BacktestResult:
     """Fit on training regions, predict held-out ones, and compare against ignoring Layer 3.
 
     The baseline is the pooled failure rate **of the training regions** -- what someone
@@ -520,6 +718,7 @@ def run_backtest(table: ArmTable, *, folds: int = 5, seed: int = 42) -> Backtest
         baseline_log_score=_log_score(baseline, held_out),
         model_brier=_brier(model, held_out),
         baseline_brier=_brier(baseline, held_out),
+        difference=score_difference(model, baseline, held_out, seed=seed, resamples=resamples),
         calibration=calibration_table(model, held_out),
         fits=tuple(fits),
         held_out_by_fold=tuple(held_by_fold),

@@ -308,4 +308,268 @@ def test_a_backtest_reports_the_baseline_beside_the_model() -> None:
     assert math.isfinite(result.model_log_score)
     assert math.isfinite(result.baseline_log_score)
     assert isinstance(result.beats_baseline, bool)
-    assert "BEATS" in result.describe() or "DOES NOT BEAT" in result.describe()
+    assert math.isfinite(result.difference.difference)
+    # The verdict is one of three, because "worse by 0.00179" and "worse by nothing an
+    # interval can see" are different findings and used to print the same word.
+    assert any(
+        phrase in result.describe()
+        for phrase in ("BEATS", "DOES NOT BEAT", "IS INDISTINGUISHABLE FROM")
+    )
+
+
+# ------------------------------------------------- the leak tests that actually bite
+#
+# The four split tests above pass by construction. ``region_folds`` builds ``train`` as
+# ``~isin(held)`` and ``test`` as ``isin(held)``, so their disjointness is a property of
+# ``pandas.Series.isin`` and no bug in this module could break it. They are kept because
+# they pin the contract, but they are not evidence. What they do not touch is the place a
+# leak would actually live: ``run_backtest``, which decides which side each fit is trained
+# on and which side it is scored on. Swapping ``train`` for ``test`` in either call passed
+# the whole suite. These tests fail on that swap.
+
+
+def _separated_arms() -> pd.DataFrame:
+    """Twenty countries, half failing thirty times as often, and a marker that knows it.
+
+    ``pi_a`` tracks the group, so a model that reads it genuinely outscores the pooled
+    rate. That matters: with an uninformative marker the two scores coincide and a test
+    comparing them proves nothing.
+    """
+    rng = np.random.default_rng(3)
+    return pd.DataFrame(
+        [
+            {
+                "region_code": f"R{index % 20:02d}",
+                "year": 2020 + index // 20,
+                "therapy": "AL",
+                "patients": 200,
+                "failures": int(rng.binomial(200, 0.30 if index % 20 < 10 else 0.01)),
+                "failure_rate": 0.30 if index % 20 < 10 else 0.01,
+                "pi_a": 0.9 if index % 20 < 10 else 0.1,
+            }
+            for index in range(40)
+        ]
+    )
+
+
+def test_each_fold_is_fitted_without_the_countries_it_is_scored_on() -> None:
+    """The audit :attr:`BacktestResult.held_out_by_fold` exists for, performed.
+
+    ``PhiFit.regions`` is the countries the fit saw. If ``run_backtest`` ever fitted on the
+    held-out side -- the one swapped line that would make every number here flattering --
+    these two sets would overlap, and nothing else in this file would notice.
+    """
+    from dse.evaluation.backtest import ArmTable
+
+    arms = _separated_arms()
+    result = run_backtest(ArmTable(frame=arms, components=("a",), dropped={}), folds=5)
+    every = set(arms["region_code"])
+    assert len(result.fits) == len(result.held_out_by_fold)
+    for fit, held in zip(result.fits, result.held_out_by_fold, strict=True):
+        assert set(fit.regions).isdisjoint(set(held)), "a fit saw the countries it was scored on"
+        assert set(fit.regions) | set(held) == every, "a country vanished from the fold"
+
+
+def test_the_model_is_scored_on_the_held_out_arms_and_not_the_training_ones() -> None:
+    """Predicting on the training side would score a memory, not a prediction."""
+    from dse.evaluation.backtest import ArmTable
+
+    arms = _separated_arms()
+    result = run_backtest(ArmTable(frame=arms, components=("a",), dropped={}), folds=5)
+    expected = sum(int(arms["region_code"].isin(held).sum()) for held in result.held_out_by_fold)
+    assert result.arms == expected == len(arms)
+    # Training on 16 countries and scoring on 4 would give 160 arms, not 40.
+    assert result.arms != sum(
+        int((~arms["region_code"].isin(held)).sum()) for held in result.held_out_by_fold
+    )
+
+
+def test_the_baseline_run_backtest_reports_is_the_training_pooled_rate() -> None:
+    """Not merely "different from the whole-data rate" -- equal to the train-only one.
+
+    The earlier test of this asserted that a pooled rate it computed itself differed from
+    the whole-data rate. That is true of any subset of a split like this one and never
+    touched :func:`run_backtest`, so a baseline computed over everything would have passed
+    it. This recomputes what ``run_backtest`` must have done and checks the number, and
+    checks the whole-data baseline would have given a *different* one.
+    """
+    from dse.evaluation.backtest import ArmTable, _log_score, region_folds
+
+    arms = _separated_arms()
+    table = ArmTable(frame=arms, components=("a",), dropped={})
+    result = run_backtest(table, folds=5)
+
+    train_only: list[float] = []
+    leaked: list[float] = []
+    tested: list[pd.DataFrame] = []
+    whole = float(arms["failures"].sum() / arms["patients"].sum())
+    for train, test, _held in region_folds(arms, folds=5):
+        pooled = float(train["failures"].sum() / train["patients"].sum())
+        train_only.extend([pooled] * len(test))
+        leaked.extend([whole] * len(test))
+        tested.append(test)
+    held_out = pd.concat(tested, ignore_index=True)
+    honest = _log_score(np.asarray(train_only), held_out)
+    assert math.isclose(result.baseline_log_score, honest, rel_tol=1e-12)
+    # If the baseline had been pooled over everything it would be a different number, so
+    # this assertion is what makes the one above mean something.
+    assert not math.isclose(honest, _log_score(np.asarray(leaked), held_out), rel_tol=1e-6)
+
+
+# --------------------------------------------- the component a knowledge base refuses
+
+
+def test_the_partner_drugs_of_todays_acts_are_refused_rather_than_read() -> None:
+    """WHO grades no marker for lumefantrine or amodiaquine above ``yet_to_be_validated``.
+
+    PR #8 read both of them from ``pfmdr1`` anyway, by writing the pairing down by hand in
+    the runner. ``assemble_component`` has always refused exactly this; so must the
+    back-test, which is why the pairing is resolved rather than supplied.
+    """
+    from dse.decision.assemble import AssemblyError
+    from dse.evaluation.backtest import readable_components
+    from dse.ingest.who_threats_map import MEASURED_MUTATION_KIND
+    from dse.mechanism.knowledge_base import load_resistance_markers
+
+    markers = load_resistance_markers()
+    for drug in ("lumefantrine", "amodiaquine"):
+        with pytest.raises(AssemblyError, match="no marker usable as a genotype class"):
+            readable_components((drug,), markers=markers, measured_kinds=MEASURED_MUTATION_KIND)
+
+    genes, inverted = readable_components(
+        ("artemether",), markers=markers, measured_kinds=MEASURED_MUTATION_KIND
+    )
+    assert genes == {"artemether": "pfk13"}
+    assert inverted == ()
+
+
+def test_one_drugs_marker_cannot_stand_in_for_another_on_a_shared_gene() -> None:
+    """``pfmdr1`` copy number is **mefloquine's** marker, and the download measures only it.
+
+    The knowledge base grades lumefantrine and amodiaquine against ``pfmdr1`` *point
+    mutations*, which this download does not carry at all. A frequency table keyed by gene
+    cannot tell the two apart, so the gene symbol matches and the join succeeds -- which is
+    how mefloquine's marker came to answer for lumefantrine's. The kind is checked too.
+    """
+    from dse.decision.assemble import AssemblyError, resolve_component_marker
+    from dse.ingest.who_threats_map import MEASURED_MUTATION_KIND
+    from dse.mechanism.knowledge_base import load_resistance_markers
+
+    markers = load_resistance_markers()
+    assert MEASURED_MUTATION_KIND["pfmdr1"] == "copy_number_amplification"
+    assert MEASURED_MUTATION_KIND["pfk13"] == "point_mutation"
+
+    # Mefloquine is the drug this download's pfmdr1 column actually speaks about.
+    mefloquine = resolve_component_marker(
+        "mefloquine", markers=markers, measured_kinds=MEASURED_MUTATION_KIND
+    )
+    assert mefloquine.gene == "pfmdr1"
+
+    # Accepting lumefantrine's grade would still not make copy number its marker.
+    widened = frozenset({"validated", "listed_molecular_marker", "yet_to_be_validated"})
+    with pytest.raises(AssemblyError, match="measures pfmdr1 as"):
+        resolve_component_marker(
+            "lumefantrine",
+            markers=markers,
+            accepted_strengths=widened,
+            measured_kinds=MEASURED_MUTATION_KIND,
+        )
+    # Without the kind check the same call succeeds, which is the hole being closed.
+    assert (
+        resolve_component_marker("lumefantrine", markers=markers, accepted_strengths=widened).gene
+        == "pfmdr1"
+    )
+
+
+# ------------------------------------------- orientation is coordinates, not a correction
+
+
+def test_reading_a_component_backwards_cannot_change_the_fit() -> None:
+    """``pi -> 1 - pi`` is an exact reparameterisation, so no score may move.
+
+    ``P * (1 + (r - 1)(1 - pi)) == (P * r) * (1 + (1/r - 1) * pi)``. PR #8's section 8.4
+    reported its negative result as coming "from the corrected run" after flipping
+    lumefantrine's orientation; within one therapy that flip cannot change a single number,
+    and this test is here so the claim cannot be made again.
+    """
+    rng = np.random.default_rng(11)
+    pis = np.linspace(0.05, 0.95, 50)
+    rows = [
+        {
+            "region_code": f"R{index:02d}",
+            "year": 2020,
+            "therapy": "AL",
+            "patients": 300,
+            "failures": int(rng.binomial(300, 0.03 * (1.0 + 3.0 * pi))),
+            "failure_rate": 0.03 * (1.0 + 3.0 * pi),
+            "pi_a": pi,
+        }
+        for index, pi in enumerate(pis)
+    ]
+    upright = pd.DataFrame(rows)
+    flipped = upright.assign(pi_a=1.0 - upright["pi_a"])
+
+    one = fit_failure_model(upright, ("a",))
+    other = fit_failure_model(flipped, ("a",))
+    assert math.isclose(one.log_likelihood, other.log_likelihood, rel_tol=1e-6)
+    assert np.allclose(
+        predict_failure(one, upright, ("a",)), predict_failure(other, flipped, ("a",)), atol=1e-6
+    )
+    # And the parameters are the stated transform of each other.
+    assert math.isclose(other.ratios["a"], 1.0 / one.ratios["a"], rel_tol=1e-3)
+    assert math.isclose(
+        other.product_wild_type, one.product_wild_type * one.ratios["a"], rel_tol=1e-3
+    )
+
+
+def test_a_fit_resting_on_a_bound_says_so_instead_of_reporting_the_bound() -> None:
+    """L-BFGS-B calls a boundary optimum a success, so ``converged`` cannot be the flag.
+
+    One of PR #8's five artemether-lumefantrine folds returned a ratio of exactly 50.00 --
+    :data:`RATIO_CEILING` -- printed beside interior fits with nothing to distinguish it.
+    """
+    from dse.evaluation.backtest import RATIO_CEILING
+
+    pis = np.linspace(0.0, 1.0, 30)
+    rows = [
+        {
+            "region_code": f"R{index:02d}",
+            "year": 2020,
+            "therapy": "AL",
+            "patients": 2000,
+            # A slope far steeper than the ceiling permits: the likelihood is still rising
+            # where the bound stops it.
+            "failures": int(2000 * min(0.001 * (1.0 + 400.0 * pi), 0.9)),
+            "failure_rate": min(0.001 * (1.0 + 400.0 * pi), 0.9),
+            "pi_a": pi,
+        }
+        for index, pi in enumerate(pis)
+    ]
+    fit = fit_failure_model(pd.DataFrame(rows), ("a",))
+    assert math.isclose(fit.ratios["a"], RATIO_CEILING, rel_tol=1e-6)
+    assert "a" in fit.at_bound
+    assert "AT BOUND" in fit.describe()
+
+
+def test_the_difference_from_the_baseline_carries_an_interval() -> None:
+    """A difference in the fifth decimal place with no interval is not a result.
+
+    The interval resamples countries, so it cannot be narrowed by the same within-country
+    correlation the region split exists to keep out.
+    """
+    from dse.evaluation.backtest import ArmTable
+
+    table = ArmTable(frame=_separated_arms(), components=("a",), dropped={})
+    result = run_backtest(table, folds=5, resamples=400)
+    difference = result.difference
+    assert difference.resamples == 400
+    assert difference.low <= difference.difference <= difference.high
+    assert 0.0 <= difference.model_better <= 1.0
+    assert math.isclose(
+        difference.difference,
+        result.model_log_score - result.baseline_log_score,
+        rel_tol=1e-9,
+        abs_tol=1e-12,
+    )
+    assert difference.decided, "an informative marker on separated countries should decide"
+    assert difference.decided == (difference.low > 0.0 or difference.high < 0.0)

@@ -37,6 +37,17 @@ A therapy is testable only if **every** component has a gene the WHO download ca
 | Genes the knowledge base grades but WHO does not publish here | `pfcytb`, `pfdhfr`, `pfdhps` |
 | Drugs the knowledge base names but grades **no** gene for | primaquine, pyronaridine, quinine, tafenoquine |
 
+> **Added after review, 27 December 2026.** "Downloadable" in that first row is a gene
+> symbol and nothing more, and reading it as a usable marker is what went wrong in section
+> 8. The download measures `pfmdr1` **only as copy number** (173 `MC` rows against 476 `WT`,
+> no codon anywhere) and `pfcrt` **only at K76T**. The knowledge base grades `pfmdr1` copy
+> number for **mefloquine**; it grades lumefantrine against N86 and amodiaquine against
+> N86Y, both point mutations, both absent from this download and both only
+> `yet_to_be_validated`. A frequency keyed by gene cannot tell a codon from a copy number,
+> so the symbol matches and the join succeeds. The check is now
+> `MEASURED_MUTATION_KIND` passed to `resolve_component_marker`, and the honest row reads:
+> **no partner drug of either testable ACT has a readable marker here.**
+
 **Eligible: 881 arms, 60 771 patients.** Artemether-lumefantrine (627 arms, 42 229
 patients) and artesunate-amodiaquine (241 arms, 17 903) carry essentially all of it.
 
@@ -104,6 +115,16 @@ no figure in this document should be read as though it were.
    adding epidemiology does not beat the pooled mean, *that is the finding*, and it is the
    one the project's whole contribution rests on.
 
+> **Added after review, 27 December 2026.** Commitment 1 did not survive its own
+> architecture and is left standing as written, because a pre-registered design that gets
+> edited after the result is no longer one. What the review established is that the "202
+> arms with both genes surveyed" cannot be assembled at all: the second gene is
+> `pfmdr1` copy number, which belongs to mefloquine. The test as actually run therefore
+> covers the artemisinin component alone — 400 artemether-lumefantrine arms and 167
+> artesunate-amodiaquine arms, the wider sample commitment 1 reserved for a sensitivity
+> check. Commitments 2 to 5 are unchanged and were all kept. Section 8 reports the
+> consequence; `docs/REVIEW_PR8.md` reports the measurement.
+
 ## 7. What must not be said until it has run
 
 No pooled number from this source is "antimalarial efficacy". `phi_wild_type = 0.0162` is a
@@ -113,113 +134,171 @@ been shown to be **right**.
 
 ---
 
-## 8. The result, 27 December 2026
+## 8. The result, 27 December 2026 — corrected
 
-The back-test ran. **Layer 3 did not beat the pooled failure rate on held-out countries.**
-Both therapies, five region-held-out folds each, fitted on training regions only:
+**This section was rewritten after review.** The figures first published here were produced
+by a configuration the architecture refuses, and they are not the result of this test. They
+are kept in `docs/REVIEW_PR8.md`, beside the measurement that disqualified them, because
+deleting a wrong number is how the next person repeats it.
 
-| therapy | arms | patients | regions | model log score | baseline log score | model Brier | baseline Brier |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Artemether-lumefantrine | 152 | 10,668 | 28 | −0.14084 | **−0.12910** | 0.004266 | **0.003083** |
-| Artesunate-amodiaquine | 34 | 2,667 | 12 | −0.14516 | **−0.11704** | 0.004618 | **0.001396** |
+What was wrong, in one paragraph. The runner paired lumefantrine and amodiaquine with
+`pfmdr1` by hand. The WHO download measures `pfmdr1` **only** as copy number — 173 `MC` and
+476 `WT` rows, no codon anywhere — and the knowledge base grades `pfmdr1` copy number for
+**mefloquine**, grading lumefantrine against N86 and amodiaquine against N86Y, both point
+mutations the download does not carry, and both only `yet_to_be_validated`, which is below
+`ACCEPTED_STRENGTHS`. So `assemble_component` refuses both partner drugs and always did;
+the back-test went round it. Requiring an amplification survey inside each arm's span also
+cut the sample from 400 arms to 152, towards the high-`pfk13` countries that run those
+surveys. Section 4's error, one layer in.
 
-Higher log score is better and lower Brier is better, so the baseline wins on both measures
-for both therapies. The baseline is the pooled failure rate **of each fold's training
-regions**, never the whole set, so it is not reading the answer.
+### 8.1 What the test says now
 
-Commitment 5 of section 6 said: *"If adding epidemiology does not beat the pooled mean,
-that is the finding."* It did not. This is the finding.
+Both therapies, the artemisinin component only, five region-held-out folds, fitted on
+training countries. The partner component is refused and the refusal is printed with WHO's
+reason.
 
-### 8.1 Where it goes wrong
+| therapy | arms | patients | countries | model log score | baseline log score | difference, 95% CI | model Brier | baseline Brier |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| Artemether-lumefantrine | 400 | 28 694 | 49 | −0.11546 | −0.11367 | −0.00179 [−0.00728, +0.00143] | 0.002077 | **0.001829** |
+| Artesunate-amodiaquine | 167 | 13 410 | 30 | −0.08692 | −0.08750 | +0.00057 [−0.00106, +0.00287] | **0.000638** | 0.000668 |
 
-Calibration says the model is not merely weak but **confidently wrong at the top**:
+The interval is a bootstrap over **countries**, not arms: arms of one country share its
+resistance, its treatment policy, its season and its surveillance effort, so resampling arms
+would narrow this by the very correlation the region split exists to keep out.
+
+Both intervals contain zero. Under eight different fold assignments the model comes out
+ahead under two, for each therapy, and the sign of the difference turns over between them.
+Artesunate-amodiaquine wins on Brier; artemether-lumefantrine loses on it.
+
+**The finding is that the test could not decide.** Commitment 5 of section 6 said that if
+adding epidemiology does not beat the pooled mean, that is the finding. It does not beat it.
+It also does not lose to it, and saying it loses would be the same kind of over-reading in
+the other direction — which is what the first version of this section did.
+
+### 8.2 The fits, and which numbers are not estimates
+
+```
+Artemether-lumefantrine          Artesunate-amodiaquine
+  product 0.0192  x1.52            product 0.0159  x4.30
+  product 0.0223  x2.94            product 0.0163  x4.28
+  product 0.0180  x4.42            product 0.0131  x6.18
+  product 0.0206  x8.27            product 0.0128  x7.44
+  product 0.0212  x3.56            product 0.0134  x4.04
+```
+
+The wild-type product is stable to about 10% across folds in both therapies. The ratio is
+not: 1.52 to 8.27 for AL, 4.04 to 7.44 for ASAQ. Every ratio is above 1, so the direction is
+consistent — more `pfk13` mutant, more failure — and the magnitude is not pinned down.
+
+The earlier version of this section reported ratios "between 0.07 and 50" as proof of a
+near-flat likelihood. That range was an artefact of the coordinates. Reading a component in
+the opposite direction is an **exact reparameterisation**:
+
+```
+P · (1 + (r − 1)(1 − π))  =  (P·r) · (1 + (1/r − 1)·π)
+```
+
+so `π → 1 − π` maps `P → P·r` and `r → 1/r` with the likelihood, every prediction and every
+score unchanged. The `inverted` argument cannot make a single-therapy fit better or worse,
+and `test_reading_a_component_backwards_cannot_change_the_fit` now holds that fixed. It is
+still true that this evidence does not pin down the resistant end of the model; it is less
+true than "0.07 to 50" made it look.
+
+A fit may also rest on a bound. L-BFGS-B reports success at a boundary optimum, so
+`PhiFit.at_bound` now names any parameter sitting on one and `describe()` prints
+`[AT BOUND: …]`. Two of the first version's ten printed fits were boundary solutions — a
+ratio of exactly 50.00 and one of exactly 0.00 — presented beside interior fits with nothing
+to tell them apart. None of the five folds in either corrected run rests on a bound.
+
+The optimiser itself was checked and is not the problem: `L-BFGS-B` from the fixed start
+agrees with `differential_evolution` over the whole box to within `1e-6` in negative
+log-likelihood in every fold, the boundary one included.
+
+### 8.3 Calibration
+
+Artesunate-amodiaquine, patient-weighted, held-out countries:
 
 | predicted band | predicted | observed | gap | arms | patients |
 |---|---:|---:|---:|---:|---:|
-| [0.00, 0.02) | 0.0168 | 0.0646 | **+0.0478** | 33 | 2,322 |
-| [0.02, 0.05) | 0.0271 | 0.0174 | −0.0098 | 86 | 6,506 |
-| [0.05, 0.10) | 0.0727 | 0.0187 | −0.0540 | 21 | 1,228 |
-| [0.10, 1.01) | 0.1314 | 0.0196 | **−0.1118** | 12 | 612 |
+| [0.00, 0.02) | 0.0156 | 0.0157 | +0.0001 | 148 | 11 783 |
+| [0.02, 0.05) | 0.0291 | 0.0281 | −0.0010 | 19 | 1 627 |
 
-*(artemether-lumefantrine, patient-weighted)*
+Artemether-lumefantrine:
 
-Where it predicts 13% failure, 2% happens. Where it predicts 1.7%, 6.5% happens. The
-ordering is **backwards**: the arms it calls safest fail most. In a health setting that is
-the worst of the possible errors, which is why section 6 asked for calibration instead of a
-single score -- an accuracy figure near 97% would have been true and useless.
+| predicted band | predicted | observed | gap | arms | patients |
+|---|---:|---:|---:|---:|---:|
+| [0.00, 0.02) | 0.0191 | 0.0319 | +0.0128 | 107 | 8 998 |
+| [0.02, 0.05) | 0.0235 | 0.0204 | −0.0031 | 264 | 17 999 |
+| [0.05, 0.10) | 0.0772 | 0.0144 | −0.0628 | 21 | 1 318 |
+| [0.10, 1.01) | 0.1090 | 0.0237 | −0.0852 | 8 | 379 |
 
-### 8.2 The fits do not hold still
+ASAQ is well calibrated across 13 410 patients. AL over-predicts at the resistant end, and
+that is worth saying plainly: where it calls 11% it sees 2%, which in a health setting is
+the error that costs a drug its place in a policy for no reason. But the top band is 8 arms
+and 379 patients, and the claim the first version made — that the *ordering* is backwards
+across four bands — was the complement of mefloquine's marker doing the ordering. One of the
+two therapies no longer shows it at all.
 
-Each fold trains on 22--23 countries and returns a different model:
+### 8.4 The excuse that still does not survive
 
-```
-wild-type product 0.1027   artemisinin x1.16   lumefantrine x0.25
-wild-type product 0.1288   artemisinin x0.93   lumefantrine x0.20
-wild-type product 0.0003   artemisinin x13.07  lumefantrine x50.00   <- ratio ceiling
-wild-type product 0.1168   artemisinin x0.55   lumefantrine x0.21
-wild-type product 0.1973   artemisinin x0.94   lumefantrine x0.07
-```
+ACTs work nearly everywhere, so perhaps there is nothing to predict. Still no. Recomputed on
+the corrected samples, patient-weighted over the published rates:
 
-A parameter that moves between 0.07 and 50 depending on which countries were withheld is
-not being estimated; the likelihood is close to flat and the optimiser is wandering it.
-That is a measurement in its own right: **this evidence does not identify the resistant
-end of the model.** It is the same conclusion `require_clinical_phi` reaches from the other
-direction, now with a number attached.
+| | artemether-lumefantrine | artesunate-amodiaquine |
+|---|---:|---:|
+| arms | 400 | 167 |
+| pooled 28-day failure | 2.38% | 1.72% |
+| between-arm variance | 0.001769 | 0.000651 |
+| variance from binomial noise alone | 0.000323 | 0.000211 |
+| **real signal** | **81.7%** | **67.6%** |
+| arms at or above WHO's 10% threshold | 21 of 400 | 3 of 167 |
 
-### 8.3 The excuse that does not survive
+(On the 152 arms the first version used the figure was 87.1%, and that figure was right —
+it was patient-weighted, which the first version did not say. Unweighted it is 85.7%. The
+conclusion does not turn on the weighting.)
 
-The obvious defence is that ACTs still work nearly everywhere, so there is nothing to
-predict. It does not hold:
+Treatment failure genuinely differs between places, by far more than chance, in every
+version of the sample. `pfk13` frequency alone does not explain that difference — and it is
+the only thing this framework is currently allowed to read.
 
-- pooled 28-day failure: **2.78%**
-- observed between-arm variance: **0.002998**
-- variance expected from binomial sampling noise alone: **0.000386**
-- **87.1% of the between-arm variation is real signal, not noise**
-- **13 of 152 arms cross WHO's 10% treatment-failure threshold** for a policy change
-
-Treatment failure genuinely differs between places, by far more than chance. The marker
-frequencies this framework reads **do not explain that difference**. The signal exists and
-Layer 3, as currently built, is not capturing it.
-
-### 8.4 A defect this found in its own first run
-
-The first run pooled both therapies and read "mutant fraction" as risk for both. The
-knowledge base grades **lumefantrine against pfmdr1 N86 -- the wild-type allele**
-(`mutation_kind = wild_type_allele_selection`) and **amodiaquine against N86Y, the
-mutant**. The same gene points opposite ways for the two partner drugs. Pooled, one
-therapy's risk was being read as the other's safety, and one fold returned a *protective*
-ratio of 0.20 -- the inversion showing through the error.
-
-`dse.decision.assemble._direction_is_inverted` already existed and already refuses exactly
-this. Twice now a back-test anomaly has turned out to be a question the architecture was
-built to reject: first atovaquone-proguanil against `pfk13` (section 4), now this. Both
-times the layer boundary was right and the analysis was wrong.
-
-Orientation is now a parameter of `assemble_arms`, and each therapy is fitted separately.
-**The negative result above is from the corrected run.**
-
-### 8.5 What may now be said, and what may not
+### 8.5 What may be said, and what may not
 
 Supported by this test:
 
-- The framework runs end to end on real WHO data, with a split that cannot leak a country.
-- On these 186 arms, marker frequency does not predict treatment failure better than the
-  pooled rate, and the two-class multiplicative form over-predicts at the resistant end.
-- Treatment failure varies between places far beyond sampling noise (87.1% real signal).
+- The framework runs end to end on real WHO data, with a region split that cannot leak a
+  country and a test that would fail if it did. Three mutations of `run_backtest` — fitting
+  on the test side, scoring on the training side, pooling the baseline over everything —
+  were each caught, and each passed the original suite.
+- On 400 artemether-lumefantrine arms and 167 artesunate-amodiaquine arms, `pfk13` frequency
+  is **indistinguishable** from the pooled failure rate on held-out countries: both 95%
+  intervals contain zero and the sign turns over between fold assignments.
+- Treatment failure varies between places far beyond sampling noise (81.7% and 67.6%).
+- The architecture's own refusal is load-bearing. `assemble_component` has always refused
+  today's ACTs as a pair, and the one analysis that went round it produced a result six to
+  fifty times larger than the corrected difference, in a consistent direction.
 
 Not supported, and not to be claimed:
 
 - Any accuracy, AUC or efficacy figure for "the framework".
-- That marker frequency is *unrelated* to treatment failure. Non-identification is not
-  refutation: 186 arms, a near-flat likelihood and a ratio hitting its ceiling describe a
-  test that could not decide, and the right reading is **undemonstrated**, not **false**.
+- That marker frequency is unrelated to treatment failure. The test could not decide, and
+  **undemonstrated** is not **refuted**.
+- **That Layer 3 was shown to lose.** It was not, by this test or by the first version of it.
 
 ### 8.6 What this points at next
 
-The project's premise is that *where and when* changes whether a drug works. This test says
-the molecular marker alone does not carry that information. The covariates it has not yet
-been given are the ones the supervisor's framing and the project's own notes named first:
-transmission intensity, standing water and vector abundance, seasonality, prior drug
-pressure. The honest next step is to add them and re-run **this same back-test**, unchanged,
-against **this same baseline**. The test is now the instrument, and it is the part worth
-keeping whichever way the answer turns out.
+The premise is that *where and when* changes whether a drug works. This test says that the
+one marker the knowledge base lets it read does not carry that information on its own, and
+that the partner drug — which the mechanism literature says is the dominant driver of
+28-day treatment *failure*, where `pfk13` drives delayed clearance — cannot be read at all
+from this download. Two routes follow, and they are different:
+
+1. **Find a source that measures `pfmdr1` N86/N86Y and `pfcrt` codons**, which would give the
+   partner component a marker the knowledge base already grades. That is a data problem, not
+   a modelling one, and it is the one that would make section 1's model testable as written.
+2. **Give Layer 3 the covariates it has never had** — transmission intensity, standing water
+   and vector abundance, seasonality, prior drug pressure — and re-run **this same test
+   against this same baseline**, unchanged.
+
+The test is the instrument, and it is the part worth keeping whichever way the answer turns
+out. It has now caught one error in the project's own analysis that would have been
+published as a finding, which is the only evidence that it works.
