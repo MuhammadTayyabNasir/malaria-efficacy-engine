@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -134,10 +135,29 @@ RELAPSING_SPECIES: Final[frozenset[str]] = frozenset({"P. vivax", "P. ovale"})
 #: Labels that mean "the survey did not resolve this", not "this allele".
 GENOTYPE_SENTINELS: Final[frozenset[str]] = frozenset({"unspecified", "others", "other", ""})
 
-#: How far a survey's proportions may fall from 100% and still count as resolved.  The
-#: source rounds to two decimals across up to a dozen classes, so exact closure is not
-#: available; 0.6 percentage points admits rounding and excludes the 85 surveys whose
-#: proportions genuinely do not close (they run from 0.30 to 131.61).
+#: One amino-acid substitution, the only mutant label shape that names a single genotype
+#: class: wild-type residue, codon number, mutant residue.  Anything else -- ``C580Y/R561H``,
+#: ``E461G&C580Y``, ``M579T-N657H/R597G-T677S``, or a truncation such as ``581D`` or
+#: ``K479`` -- names more than one class or names none, and :func:`_is_single_class` is how
+#: :func:`survey_resolution` tells them apart.  Matching on a shape rather than on a list of
+#: separators is deliberate: the source uses ``/`` 31 times and ``&`` 39 times to join
+#: codons and ``-`` *inside* a compound (``M579T-N599H-N657H/M579T-N657H-K658E``), so a
+#: separator list is a guess about the next download and a shape is not.
+_SINGLE_CODON: Final[str] = r"^[A-Z]\d+[A-Z]$"
+
+#: How far a survey's proportions may fall from 100% and still count as resolved.
+#:
+#: 0.6 percentage points, chosen from the **gap in the data** rather than from a rounding
+#: argument.  Sorted, the deviations ``|total - 1|`` across the 2 983 survey-genes run
+#: 0.000, 0.001, 0.002, 0.003 and then jump straight to 0.010: nothing at all lies between
+#: 0.003 and 0.010, so every tolerance in that interval gives the identical split, and
+#: 0.006 sits in the middle of it.  Above the gap the deviations keep climbing to 0.3161,
+#: which is a survey that does not partition its isolates rather than one that rounded.
+#:
+#: An earlier docstring justified the figure as rounding headroom.  That arithmetic does not
+#: work and is not the reason: the source rounds percentages to two decimals, so each class
+#: carries at most 0.005 pp of rounding error and a dozen classes bound the total at 0.06 pp
+#: -- 0.0006 as a fraction, a tenth of the tolerance set here.
 PROPORTION_CLOSURE_TOLERANCE: Final[float] = 0.006
 
 _MARKER_STUDY_SHEET: Final[str] = "MM_StudyInfo"
@@ -207,6 +227,82 @@ def _normalise_genotype(genotype: object, mm_type: str) -> tuple[str | None, str
     return label, "mutant"
 
 
+def _is_single_class(mutation: object) -> bool:
+    """Does this mutant label name exactly one genotype class?
+
+    A null label does -- copy-number amplification, which the knowledge base grades with a
+    null codon.  Otherwise the label must be one substitution; see :data:`_SINGLE_CODON`.
+    """
+    if mutation is None or (isinstance(mutation, float) and pd.isna(mutation)):
+        return True
+    return bool(re.match(_SINGLE_CODON, str(mutation).strip()))
+
+
+def resolve_marginal_totals(studies: pd.DataFrame) -> pd.DataFrame:
+    """Drop a repeated allele's row where it is a **marginal total**, not an observation.
+
+    43 surveys in the download -- every one of them ``pfk13`` in Uganda 2023 or 2024 --
+    report the same allele twice at different proportions.  Survey 104581 is the shape of
+    all of them::
+
+        A675V        7.18      <- the A675V-only class
+        A675V        8.29      <- A675V *including* the mixed infection below
+        A675V/C469Y  1.10
+        C469Y       23.76
+        R622I        0.00
+        WT          67.96      total: 108.29%
+
+    The larger row is not a second observation of different isolates; it is the marginal
+    total of the smaller row and the compound classes containing that allele.  Two facts
+    establish it rather than assume it, and both were checked against the committed
+    workbook: in 42 of the 43 the larger value equals the smaller plus the compound rows
+    naming that allele to the published precision, and in **43 of 43** the survey's
+    proportions close to 1.000 once the larger row is removed, where none of them closed
+    before.
+
+    So the test applied here is closure itself, which is why this is a reading decision and
+    not an interpretation: a row is dropped only when dropping it turns a survey that did
+    not account for its isolates into one that accounts for them exactly.  Summing the pair
+    instead -- which is what this module used to do -- published Uganda 2023 ``A675V`` at
+    0.2222 where the partition gives 0.0984, a 2.26x overstatement, and left 43 surveys
+    looking like data defects when the defect was in the reading.
+
+    A repeated allele that this test does **not** explain is left alone.  It stays two
+    contradictory measurements of one quantity, :func:`survey_resolution` refuses to let its
+    survey declare anything absent, and :func:`build_marker_frequencies` refuses to publish
+    that allele for that survey.
+    """
+    if studies.empty:
+        return studies.copy()
+    mutant = studies[studies["genotype_kind"] == "mutant"]
+    counts = mutant.groupby(["ID", "marker_gene", "mutation"], dropna=False)["proportion"]
+    repeated = mutant[counts.transform("size") > 1]
+    if repeated.empty:
+        return studies.copy()
+
+    drop: list[object] = []
+    for (study_id, gene), rows in repeated.groupby(["ID", "marker_gene"], dropna=False):
+        survey = studies[(studies["ID"] == study_id) & (studies["marker_gene"] == gene)]
+        total = float(survey["proportion"].sum())
+        if abs(total - 1.0) <= PROPORTION_CLOSURE_TOLERANCE:
+            continue  # it already closes, so nothing needs explaining away
+        for _, pair in rows.groupby("mutation", dropna=False):
+            if len(pair) < 2:
+                continue
+            largest = pair["proportion"].idxmax()
+            without = total - float(survey.loc[largest, "proportion"])
+            if abs(without - 1.0) <= PROPORTION_CLOSURE_TOLERANCE:
+                drop.append(largest)
+    if not drop:
+        return studies.copy()
+    logger.info(
+        "dropped %d repeated-allele rows that are marginal totals: each survey's "
+        "proportions close to 100%% once removed, and did not before",
+        len(drop),
+    )
+    return studies.drop(index=drop).reset_index(drop=True)
+
+
 def read_marker_studies(path: Path | str) -> pd.DataFrame:
     """Join the workbook's two marker sheets into one row per survey per genotype class.
 
@@ -215,6 +311,12 @@ def read_marker_studies(path: Path | str) -> pd.DataFrame:
     usable alone.  The returned frame is deliberately *raw* -- normalised labels, but no
     aggregation, no zero-filling and no schema -- so that every later decision is visible
     as its own function rather than buried in a reader.
+
+    The one exception is :func:`resolve_marginal_totals`, which runs here rather than being
+    opt-in because reading a published marginal total as a second observation is a
+    *misreading* and not an inference, and because leaving it opt-in would mean every
+    caller that forgot it published Uganda's ``A675V`` at 2.26x the partition.  It is a
+    named function with its own tests, so it is still visible as a step.
     """
     info = _read_sheet(path, _MARKER_STUDY_SHEET)
     mutations = _read_sheet(path, _MARKER_MUTATION_SHEET)
@@ -254,27 +356,52 @@ def read_marker_studies(path: Path | str) -> pd.DataFrame:
     dropped = len(joined) - len(kept)
     if dropped:
         logger.warning("dropped %d marker rows with no usable proportion, year or size", dropped)
-    return kept.reset_index(drop=True)
+    return resolve_marginal_totals(kept.reset_index(drop=True))
 
 
 def survey_resolution(studies: pd.DataFrame) -> pd.DataFrame:
     """Per survey and gene: did it account for every parasite it genotyped?
 
-    A survey is *resolved* when it used no ``unspecified``/``others`` label and its
+    A survey is *resolved* when it used no ``unspecified``/``others`` label, named no
+    genotype class it cannot assign to one allele, reported no allele twice, and its
     proportions close to one within :data:`PROPORTION_CLOSURE_TOLERANCE`.  Only a resolved
     survey can support the claim "this allele was looked for and was not there", which is
     what :func:`declare_unobserved_absent` needs and what nothing else may assume.
+
+    Two of those four columns are computed the way they are because the obvious spelling is
+    wrong, and both ways of being wrong were in this file:
+
+    ``compound``
+        Tested with :func:`_is_single_class`, on the *shape* of the label, not by looking
+        for ``/``.  The download joins codons with ``&`` 39 times as well as with ``/`` 31
+        times -- ``E461G&C580Y``, ``R561H&C580Y``, ``Y493H&C580Y`` -- and a ``/``-only test
+        called all 37 of those surveys resolved.  Five of them then declared a validated
+        allele absent while reporting that very allele inside an undetected compound:
+        surveys 1449 and 1498 declared ``C580Y`` absent from Indonesia 2015 while reporting
+        ``E461G&C580Y`` in 0.9% of 106 isolates.  That is the failure D-24's second
+        sub-decision exists to prevent, and a separator list is what let it through.
+    ``repeated``
+        Computed over **non-null** mutations only.  ``_normalise_genotype`` returns a null
+        mutation for a wild-type row and for a copy-number amplification, so
+        ``muts.astype(str).duplicated()`` makes a survey's ``WT`` row collide with its
+        ``MC`` row on the string ``"None"``.  That spelling flagged 455 survey-genes as
+        repeating an allele when they repeated nothing, marked 400 of them unresolved, and
+        so undid most of the copy-number absence declaration it was committed alongside:
+        ``pfmdr1`` fell from 475 resolved surveys to 305 and ``pfplasmepsin2-3`` from 446
+        to 216.  It is the same null collision, one function over.
     """
     grouped = studies.groupby(["ID", "marker_gene"], dropna=False)
     summary = grouped.agg(
         total=("proportion", "sum"),
         unresolved=("genotype_kind", lambda kinds: bool((kinds == "unresolved").any())),
-        compound=("mutation", lambda muts: bool(muts.astype(str).str.contains("/").any())),
-        repeated=("mutation", lambda muts: bool(muts.astype(str).duplicated().any())),
+        compound=("mutation", lambda muts: bool((~muts.map(_is_single_class)).any())),
+        repeated=("mutation", lambda muts: bool(muts.dropna().duplicated().any())),
     ).reset_index()
     summary["closes"] = (summary["total"] - 1.0).abs() <= PROPORTION_CLOSURE_TOLERANCE
     # A survey that lists one allele twice has not partitioned its isolates, whatever its
     # proportions add to, so it cannot say an allele was looked for and was absent.
+    # ``resolve_marginal_totals`` has already removed the repeats that were a marginal
+    # total rather than a second observation, so what reaches here is unexplained.
     summary["is_resolved"] = (
         summary["closes"] & ~summary["unresolved"] & ~summary["compound"] & ~summary["repeated"]
     )
@@ -377,15 +504,39 @@ def build_marker_frequencies(studies: pd.DataFrame) -> pd.DataFrame:
     if mutant.empty:
         return MarkerFrequencySchema.validate(_empty_marker_frame())
 
-    # Collapse within-survey repeats FIRST, or a survey's isolates are counted once per row
-    # rather than once.  43 surveys report the same allele twice at different proportions --
-    # UG 2023 reports ``A675V`` at 7.27% and 10.30% of the same 165 isolates -- and summing
-    # row denominators published that country-year's ``A675V`` over 8 493 isolates when 4 757
-    # were genotyped.  ``denominator`` is the column ``minimum_denominator`` is calibrated
-    # on, so inflating it defeats the guard that keeps an n=1 survey from moving a decision.
-    # The proportions are summed rather than averaged: both are what the survey reported, and
-    # discarding one would lose resistant mass.  A survey that repeats an allele usually does
-    # not close either, so ``survey_resolution`` already bars it from declaring absence.
+    # One row per survey per allele before pooling, or a survey's isolates enter the
+    # denominator once per row rather than once: summing row denominators published Uganda
+    # 2023's ``A675V`` over 8 493 isolates when 4 757 were genotyped, and ``denominator`` is
+    # the column ``assemble_component``'s ``minimum_denominator`` guard is calibrated on, so
+    # inflating it defeats the guard that keeps an n=1 survey from moving a decision.
+    #
+    # A survey that still reports one allele twice here is one whose repeat
+    # ``resolve_marginal_totals`` could not explain as a marginal total.  Its two rows are
+    # contradictory measurements of one quantity, so that allele is **dropped for that
+    # survey** rather than summed or averaged.  Summing was this module's previous answer
+    # and it is the wrong one: it preserves a figure the survey's own arithmetic refutes --
+    # the surveys that repeat an allele are precisely the ones whose proportions exceed
+    # 100%, so the sum is the excess.  Averaging is worse, because it picks one of two
+    # numbers that cannot both be right and reports it as a measurement.  The survey's other
+    # alleles are unaffected: each of those is a single unambiguous report.
+    contradictory = (
+        mutant.groupby(["ID", "marker_gene", "mutation"], dropna=False)["proportion"].transform(
+            "size"
+        )
+        > 1
+    )
+    if contradictory.any():
+        offenders = mutant.loc[contradictory, ["ID", "marker_gene", "mutation"]].drop_duplicates()
+        logger.warning(
+            "dropping %d allele-survey pairs reported more than once with no marginal-total "
+            "reading: %s. Two proportions for one allele in one survey are not a frequency.",
+            len(offenders),
+            offenders.to_dict("records")[:5],
+        )
+        mutant = mutant[~contradictory]
+        if mutant.empty:
+            return MarkerFrequencySchema.validate(_empty_marker_frame())
+
     per_survey = (
         mutant.groupby(["ID", "region_code", "year", "marker_gene", "mutation"], dropna=False)
         .agg(
@@ -439,33 +590,82 @@ def build_wild_type_fractions(studies: pd.DataFrame) -> pd.DataFrame:
     Reading the survey's own ``WT`` proportion instead cannot double-count and needs no
     knowledge base, so a region-year is judged by what the survey saw rather than by what
     the project happens to have graded.
+
+    **A survey with no ``WT`` row is not a survey with no information**, and reading it as
+    one was the same defect a second time.  295 survey-genes in the download report no
+    wild-type class at all, and they are not a random sample: 281 of them close to 100%
+    across their mutant classes alone, which is a survey stating that *every* isolate it
+    genotyped carried a mutation.  Pooling only the rows labelled ``WT`` dropped all of
+    them, so Thailand 2017 published a wild-type fraction of **1.000** while 36 of its 51
+    genotyped isolates carried a ``pfk13`` mutation, and 41 ``pfk13`` region-years were
+    overstated the same way.  A survey that closes without a ``WT`` row therefore
+    contributes a wild-type fraction of **zero** with its full denominator.
+
+    A survey that reports no ``WT`` row and does **not** close has not said what its
+    wild-type share was, so ``unknown_surveys`` counts it and
+    :func:`anchor_phi_from_efficacy` refuses the region-year rather than pooling around it.
+    Silence is not evidence of absence here any more than it is in
+    :func:`declare_unobserved_absent`.
     """
-    wild = studies[studies["genotype_kind"] == "wild_type"].copy()
-    if wild.empty:
-        return pd.DataFrame(
-            {
-                "region_code": pd.Series(dtype="str"),
-                "year": pd.Series(dtype="int64"),
-                "marker_gene": pd.Series(dtype="str"),
-                "wild_type_fraction": pd.Series(dtype="float64"),
-                "denominator": pd.Series(dtype="int64"),
-            }
-        )
-    per_survey = (
-        wild.groupby(["ID", "region_code", "year", "marker_gene"], dropna=False)
-        .agg(proportion=("proportion", "sum"), denominator=("denominator", "max"))
-        .reset_index()
+    if studies.empty:
+        return _empty_wild_type_frame()
+    resolution = survey_resolution(studies).set_index(["ID", "marker_gene"])
+    per_survey = studies.groupby(["ID", "marker_gene"], dropna=False).agg(
+        region_code=("region_code", "first"),
+        year=("year", "first"),
+        denominator=("denominator", "max"),
+        reports_wild_type=("genotype_kind", lambda kinds: bool((kinds == "wild_type").any())),
     )
-    per_survey["weighted"] = per_survey["proportion"] * per_survey["denominator"]
+    reported = (
+        studies[studies["genotype_kind"] == "wild_type"]
+        .groupby(["ID", "marker_gene"], dropna=False)["proportion"]
+        .sum()
+    )
+    per_survey = per_survey.join(resolution[["closes"]]).join(reported.rename("fraction"))
+    # No ``WT`` row and the mutant classes account for everything -> wild type is zero.
+    # No ``WT`` row and they do not -> the survey never said, and the region-year is marked.
+    per_survey["unknown"] = ~per_survey["reports_wild_type"] & ~per_survey["closes"]
+    per_survey.loc[~per_survey["reports_wild_type"] & per_survey["closes"], "fraction"] = 0.0
+    per_survey = per_survey.reset_index()
+
+    usable = per_survey[~per_survey["unknown"]].copy()
+    usable["weighted"] = usable["fraction"].astype(float) * usable["denominator"].astype(float)
     pooled = (
-        per_survey.groupby(["region_code", "year", "marker_gene"], dropna=False)
+        usable.groupby(["region_code", "year", "marker_gene"], dropna=False)
         .agg(weighted=("weighted", "sum"), denominator=("denominator", "sum"))
         .reset_index()
     )
-    pooled["wild_type_fraction"] = pooled["weighted"] / pooled["denominator"]
+    unknown = (
+        per_survey.groupby(["region_code", "year", "marker_gene"], dropna=False)["unknown"]
+        .sum()
+        .rename("unknown_surveys")
+        .reset_index()
+    )
+    pooled = pooled.merge(unknown, on=["region_code", "year", "marker_gene"], how="outer")
+    pooled["denominator"] = pooled["denominator"].fillna(0)
+    pooled["weighted"] = pooled["weighted"].fillna(0.0)
+    pooled["unknown_surveys"] = pooled["unknown_surveys"].fillna(0).astype(int)
+    if pooled.empty:
+        return _empty_wild_type_frame()
+    pooled["wild_type_fraction"] = pooled["weighted"] / pooled["denominator"].where(
+        pooled["denominator"] > 0
+    )
     pooled["year"] = pooled["year"].astype(int)
     pooled["denominator"] = pooled["denominator"].astype(int)
     return pooled.drop(columns=["weighted"])
+
+
+def _empty_wild_type_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "region_code": pd.Series(dtype="str"),
+            "year": pd.Series(dtype="int64"),
+            "marker_gene": pd.Series(dtype="str"),
+            "wild_type_fraction": pd.Series(dtype="float64"),
+            "denominator": pd.Series(dtype="int64"),
+            "unknown_surveys": pd.Series(dtype="int64"),
+        }
+    )
 
 
 def _summarise_sources(values: pd.Series) -> str:
@@ -614,16 +814,42 @@ class PhiAnchor:
     check rather than take.
     """
 
+    mutant_mass_mean: float
+    """Patient-weighted mean non-wild-type frequency across the pooled arms.
+
+    This is the field that makes the residual bias a number instead of an assumption, and
+    it is the one to read: ``mutant_mass_max`` is a maximum over region-years and so is
+    moved by any small arm at the ceiling, while this is the mixture the *patients* were
+    actually drawn from.  On this download they differ five-fold.
+
+    What it licenses.  The observed rate is the mixture
+    :math:`\\bar\\pi\\phi_{mut} + (1-\\bar\\pi)\\phi_{wt}`, so the wild-type component is
+    :math:`\\phi_{wt} = (obs - \\bar\\pi\\phi_{mut}) / (1 - \\bar\\pi)`.  With
+    :math:`\\bar\\pi = 0.0042` and the artemether-lumefantrine observation of 0.0196, an
+    unaccepted mutant failing at 0.3 / 0.5 / 0.8 pulls the wild-type estimate down to
+    0.0185 / 0.0176 / 0.0164 -- at most 0.33 percentage points, which is **smaller than the
+    0.4 pp the estimate moves when the admission ceiling itself is varied between 0.5% and
+    2%**.  That is the honest statement of this method's residual error, and it is why the
+    ceiling was left at 2% rather than tightened: tightening trades a bounded, computable
+    bias for a larger sampling swing.
+    """
+
     region_years: tuple[tuple[str, int], ...]
-    """Every place and year pooled, so the claim can be traced to its surveys."""
+    """Every place and year pooled, so the claim can be traced to its surveys.
+
+    This lists every *surveyed* year inside the arms' spans, not their start years: a study
+    that ran 2015 to 2020 had to be quiet in each of those years that was surveyed before it
+    was admitted at all.
+    """
 
     def describe(self) -> str:
         places = ", ".join(f"{code} {year}" for code, year in self.region_years[:6])
         more = "" if len(self.region_years) <= 6 else f" and {len(self.region_years) - 6} more"
         return (
-            f"phi={self.phi:.4f} from {self.patients} patients in {self.arms} arms where at "
-            f"most {self.mutant_mass_max:.3f} of isolates carried any mutation and at most "
-            f"{self.marker_mass_max:.3f} carried an accepted allele ({places}{more})"
+            f"phi={self.phi:.4f} from {self.patients} patients in {self.arms} arms where "
+            f"{self.mutant_mass_mean:.4f} of isolates carried any mutation on average and at "
+            f"most {self.mutant_mass_max:.3f} did, and at most {self.marker_mass_max:.3f} "
+            f"carried an accepted allele ({places}{more})"
         )
 
 
@@ -635,7 +861,7 @@ def _quiet_region_years(
     alleles: Iterable[str | None],
     maximum_marker_mass: float,
     maximum_mutant_mass: float,
-) -> tuple[pd.Series, pd.Series] | None:
+) -> tuple[pd.Series, pd.Series, frozenset[tuple[str, int]]] | None:
     """Region-years where this locus is effectively one genotype class, and both masses.
 
     Separated from :func:`anchor_phi_from_efficacy` because this is the part that was
@@ -654,6 +880,11 @@ def _quiet_region_years(
         return None
 
     gene_wild = wild_type[wild_type["marker_gene"] == marker_gene]
+    if "unknown_surveys" in gene_wild.columns:
+        # A region-year holding a survey that never reported its wild-type share cannot
+        # demonstrate that it is quiet, whatever the surveys that did report add up to.
+        gene_wild = gene_wild[gene_wild["unknown_surveys"] == 0]
+    gene_wild = gene_wild[gene_wild["wild_type_fraction"].notna()]
     mutant_mass = (1.0 - gene_wild.set_index(["region_code", "year"])["wild_type_fraction"]).rename(
         "mutant_mass"
     )
@@ -664,7 +895,41 @@ def _quiet_region_years(
     ]
     if quiet.empty:
         return None
-    return quiet, mutant_mass
+    # Every region-year this gene was surveyed in, quiet or not.  ``_arms_quiet_throughout``
+    # needs it to tell "we looked and it was quiet" from "nobody looked".
+    surveyed = frozenset(
+        {(str(code), int(year)) for code, year in mass.index}
+        | {(str(code), int(year)) for code, year in mutant_mass.index}
+    )
+    return quiet, mutant_mass, surveyed
+
+
+def _arms_quiet_throughout(
+    arms: pd.DataFrame, quiet: pd.Series, surveyed: frozenset[tuple[str, int]]
+) -> pd.DataFrame:
+    """Keep arms whose region was quiet in **every surveyed year the arm ran**.
+
+    Matching on ``year_start`` alone -- which this function replaced -- reads a study that
+    ran 2015 to 2020 as evidence about 2015 and ignores what the 2016-2020 surveys found,
+    and 785 of the download's 1 714 arms span more than one calendar year, four of them
+    seven.  That is not a presentational gap: the 17 artemether-lumefantrine arms whose
+    region stopped being quiet partway through their own span fail at **5.74%** against the
+    1.96% of the pool they were being averaged into, because an arm that overlaps the year
+    resistance arrived is not an observation of the wild-type class.
+
+    An arm whose span contains no surveyed year at all is dropped: there is nothing to
+    check it against.  A year inside the span with no survey is not held against the arm --
+    the source simply did not look that year -- so the rule is "quiet wherever we looked,
+    and we looked at least once".
+    """
+    keys = set(quiet.index)
+    keep: list[bool] = []
+    for code, start, end in zip(
+        arms["region_code"], arms["year_start"], arms["year_end"], strict=True
+    ):
+        years = [year for year in range(int(start), int(end) + 1) if (str(code), year) in surveyed]
+        keep.append(bool(years) and all((str(code), year) in keys for year in years))
+    return arms[keep]
 
 
 def anchor_phi_from_efficacy(
@@ -722,18 +987,12 @@ def anchor_phi_from_efficacy(
     )
     if found is None:
         return None
-    quiet, mutant_mass = found
+    quiet, mutant_mass, surveyed = found
 
     arms = efficacy[(efficacy["therapy"] == therapy) & (efficacy["species"] == species)]
     if follow_up_days is not None:
         arms = arms[arms["follow_up_days"] == follow_up_days]
-    keys = set(quiet.index)
-    arms = arms[
-        [
-            (code, year) in keys
-            for code, year in zip(arms["region_code"], arms["year_start"], strict=True)
-        ]
-    ]
+    arms = _arms_quiet_throughout(arms, quiet, surveyed)
     if arms.empty:
         return None
 
@@ -748,17 +1007,46 @@ def anchor_phi_from_efficacy(
         return None
 
     failures = float((arms["treatment_failure"] * arms["sample_size"]).sum())
+    # Every surveyed region-year inside an arm's span, not merely its start year, because
+    # the span rule above is what admitted the arm and all of those years had to be quiet.
     used = sorted(
         {
-            (str(code), int(year))
-            for code, year in zip(arms["region_code"], arms["year_start"], strict=True)
+            (str(code), year)
+            for code, start, end in zip(
+                arms["region_code"], arms["year_start"], arms["year_end"], strict=True
+            )
+            for year in range(int(start), int(end) + 1)
+            if (str(code), year) in surveyed
         }
     )
+    # Patient-weighted, not a maximum.  A maximum answers "how mixed was the worst
+    # region-year admitted", which bounds nothing, because one small arm at the ceiling
+    # moves it while contributing almost no patients.  What bounds the bias in ``phi`` is
+    # the average mixture the *patients* were drawn from, and the two differ by a factor of
+    # five on this download: the artemether-lumefantrine pool reports a maximum of 0.0198
+    # and a patient-weighted mean of 0.0042.  See the class docstring for the correction
+    # that number licenses.
+    per_arm_mass = [
+        max(
+            (
+                float(mutant_mass.get((str(code), year), 0.0))
+                for year in range(int(start), int(end) + 1)
+                if (str(code), year) in mutant_mass.index
+            ),
+            default=0.0,
+        )
+        for code, start, end in zip(
+            arms["region_code"], arms["year_start"], arms["year_end"], strict=True
+        )
+    ]
+    weights = arms["sample_size"].astype(float).to_numpy()
+    mean_mass = float((pd.Series(per_arm_mass).to_numpy() * weights).sum() / weights.sum())
     return PhiAnchor(
         phi=failures / patients,
         patients=patients,
         arms=len(arms),
         marker_mass_max=float(quiet.loc[list(used)].max()) if used else 0.0,
         mutant_mass_max=float(mutant_mass.loc[list(used)].max()) if used else 0.0,
+        mutant_mass_mean=mean_mass,
         region_years=tuple(used),
     )

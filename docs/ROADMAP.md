@@ -60,10 +60,16 @@ The WHO Malaria Threats Map downloads arrived and are read by
 [`ARCHITECTURE_LAYERS.md`](ARCHITECTURE_LAYERS.md) §5 recorded as "no marker-frequency rows
 exist", and it changes one number that every earlier worked example depended on.
 
-**Now true.** 12 664 marker-frequency rows over 438 region-years. 1 714 efficacy arms.
-`phi_wild_type` **measured** at 0.0195 for artemether-lumefantrine across 15 315 patients,
-replacing the invented 0.311 — about sixteen times smaller. Sorting region-years by
-validated `pfk13` frequency returns the Greater Mekong Subregion unprompted.
+**Now true.** 6 236 marker-frequency rows over 441 region-years once absence is declared for
+the four genes' graded alleles, 1 545 rows over 294 region-years from what the surveys
+reported. 1 714 efficacy arms. `phi_wild_type` **measured** at 0.0162 for
+artemether-lumefantrine across 13 973 patients, replacing the invented 0.311 — about
+nineteen times smaller. Sorting region-years by validated `pfk13` frequency returns the
+Greater Mekong Subregion unprompted.
+
+> The figure was published as 0.0198, then 0.0195, before two review passes settled it at
+> 0.0162; `WHO_THREATS_MAP.md` §5 records what moved each time and why, and a test now
+> recomputes it from `data/who/` so the next such drift fails rather than persists.
 
 **Still not true.** The mutant-class `phi` is still assumed, so a decision assembled from
 this data is still refused by `require_clinical_phi`, correctly. Only the artemisinins and
