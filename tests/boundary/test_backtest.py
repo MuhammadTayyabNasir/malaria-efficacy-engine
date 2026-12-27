@@ -8,6 +8,7 @@ Each of those makes the result look better than it is and none of them raises.
 from __future__ import annotations
 
 import math
+from importlib.util import find_spec
 
 import numpy as np
 import pandas as pd
@@ -23,6 +24,21 @@ from dse.evaluation.backtest import (
 )
 
 pytestmark = pytest.mark.boundary
+
+#: Two tests here read the *real* mechanism knowledge base, and loading it re-derives every
+#: SMILES' InChIKey, which needs RDKit.  The CI job that exercises the core with the optional
+#: engines absent uninstalls RDKit and re-runs the suite, so those two must skip there the way
+#: ``test_decision_assembly.py`` and ``test_mechanism_kb.py`` do.
+#:
+#: Applied to the two rather than to the module, which is what those files do: the other 22
+#: tests need no chemistry stack, and the leakage tests are precisely what a run proving the
+#: core works without one should keep alive.  Reading the real knowledge base in those two is
+#: the deliberate trade -- a fixture would let it drift away from the drug grades this module
+#: now depends on without anything noticing, which is the error PR #8 made.
+requires_knowledge_base = pytest.mark.skipif(
+    find_spec("rdkit") is None,
+    reason="the mechanism knowledge base verifies structures",
+)
 
 
 def _efficacy(rows: tuple[tuple[str, int, int, int, float], ...]) -> pd.DataFrame:
@@ -419,6 +435,7 @@ def test_the_baseline_run_backtest_reports_is_the_training_pooled_rate() -> None
 # --------------------------------------------- the component a knowledge base refuses
 
 
+@requires_knowledge_base
 def test_the_partner_drugs_of_todays_acts_are_refused_rather_than_read() -> None:
     """WHO grades no marker for lumefantrine or amodiaquine above ``yet_to_be_validated``.
 
@@ -443,6 +460,7 @@ def test_the_partner_drugs_of_todays_acts_are_refused_rather_than_read() -> None
     assert inverted == ()
 
 
+@requires_knowledge_base
 def test_one_drugs_marker_cannot_stand_in_for_another_on_a_shared_gene() -> None:
     """``pfmdr1`` copy number is **mefloquine's** marker, and the download measures only it.
 

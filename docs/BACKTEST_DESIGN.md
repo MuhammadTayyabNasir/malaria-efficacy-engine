@@ -153,14 +153,30 @@ surveys. Section 4's error, one layer in.
 
 ### 8.1 What the test says now
 
-Both therapies, the artemisinin component only, five region-held-out folds, fitted on
-training countries. The partner component is refused and the refusal is printed with WHO's
-reason.
+**What is being predicted and what from, said before any number.** The outcome is the
+28-day failure of the **whole therapy**, in patients who received both of its drugs. The
+model has **one** of its two components: `pfk13`, standing for the artemisinin. The partner
+drug is not weakly measured here, it is **absent** — the knowledge base grades no readable
+marker for lumefantrine or amodiaquine, so there is no `pi` for that half of the model at
+any value. Every row below is therefore *the artemisinin component, scored against the
+failure of a two-drug therapy*. Where a row says "artemether-lumefantrine" it names which
+arms were drawn on, not what was modelled.
 
-| therapy | arms | patients | countries | model log score | baseline log score | difference, 95% CI | model Brier | baseline Brier |
-|---|---:|---:|---:|---:|---:|---|---:|---:|
-| Artemether-lumefantrine | 400 | 28 694 | 49 | −0.11546 | −0.11367 | −0.00179 [−0.00728, +0.00143] | 0.002077 | **0.001829** |
-| Artesunate-amodiaquine | 167 | 13 410 | 30 | −0.08692 | −0.08750 | +0.00057 [−0.00106, +0.00287] | **0.000638** | 0.000668 |
+Five region-held-out folds, fitted on training countries. The refused component is printed
+with WHO's reason each run.
+
+| arms drawn from | component modelled | arms | patients | countries | model log score | baseline log score | difference, 95% CI | model Brier | baseline Brier |
+|---|---|---:|---:|---:|---:|---:|---|---:|---:|
+| Artemether-lumefantrine | artemisinin (`pfk13`) — **lumefantrine absent** | 400 | 28 694 | 49 | −0.11546 | −0.11367 | −0.00179 [−0.00728, +0.00143] | 0.002077 | **0.001829** |
+| Artesunate-amodiaquine | artemisinin (`pfk13`) — **amodiaquine absent** | 167 | 13 410 | 30 | −0.08692 | −0.08750 | +0.00057 [−0.00106, +0.00287] | **0.000638** | 0.000668 |
+
+That asymmetry is not a detail, because section 5 of this document measured which half
+matters for *this* outcome: along the top row of its table, where artemisinin is still
+effective, failure rises 6.5-fold with partner-drug resistance, and the mechanism is that
+the artemisinin clears the bulk of the parasites while the partner eliminates what remains,
+so `pfk13` shows up as delayed clearance and the partner drug as treatment failure. The
+model is missing the component this project's own evidence names as the dominant driver of
+the thing it is predicting. Read section 8.5 with that in front of it.
 
 The interval is a bootstrap over **countries**, not arms: arms of one country share its
 resistance, its treatment policy, its season and its surveillance effort, so resampling arms
@@ -269,9 +285,12 @@ Supported by this test:
   country and a test that would fail if it did. Three mutations of `run_backtest` — fitting
   on the test side, scoring on the training side, pooling the baseline over everything —
   were each caught, and each passed the original suite.
-- On 400 artemether-lumefantrine arms and 167 artesunate-amodiaquine arms, `pfk13` frequency
-  is **indistinguishable** from the pooled failure rate on held-out countries: both 95%
-  intervals contain zero and the sign turns over between fold assignments.
+- On arms treated with artemether-lumefantrine (400) and artesunate-amodiaquine (167),
+  `pfk13` frequency **alone** is **indistinguishable** from the pooled failure rate on
+  held-out countries: both 95% intervals contain zero and the sign turns over between fold
+  assignments. The claim is about one component, not about either therapy. "This framework
+  was tested on artemether-lumefantrine" is **not** on this list and must not be written:
+  half of that therapy was never in the model.
 - Treatment failure varies between places far beyond sampling noise (81.7% and 67.6%).
 - The architecture's own refusal is load-bearing. `assemble_component` has always refused
   today's ACTs as a pair, and the one analysis that went round it produced a result six to
@@ -281,7 +300,9 @@ Not supported, and not to be claimed:
 
 - Any accuracy, AUC or efficacy figure for "the framework".
 - That marker frequency is unrelated to treatment failure. The test could not decide, and
-  **undemonstrated** is not **refuted**.
+  **undemonstrated** is not **refuted**. The commonest reading of a null result — "the
+  markers do not work" — is the one this test least supports, because the marker that
+  section 5 measured as mattering most for 28-day failure was not in it.
 - **That Layer 3 was shown to lose.** It was not, by this test or by the first version of it.
 
 ### 8.6 What this points at next

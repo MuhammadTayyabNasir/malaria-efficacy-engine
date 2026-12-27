@@ -365,6 +365,48 @@ marker, and one of the two therapies no longer shows it at all.
 
 Not to be said: that Layer 3 was shown to lose. It was not, by this test or by PR #8's.
 
+## Asked during review: is "artemether-lumefantrine" still the honest label?
+
+Asked by the session that commissioned this review, once the corrected test turned out to be
+artemisinin-only. **No, not as section 8 had it, and the wording is now fixed.** Recording the
+reasoning rather than only the edit, because the question is a better one than it looks.
+
+The therapy name still earns its place in one role and not in another. It selects **which
+arms** — the outcome is the 28-day failure of patients who were given both drugs, and which
+drugs those were is part of the datum, not a label on it. What it cannot do is describe
+**what was modelled**, which is one component of two. "We tested these two ACTs" and "we
+tested the artemisinin component of arms that received them" are different claims, and
+section 8 was shaped so a reader would take the first: the result table's leading column was
+headed `therapy`, with `Artemether-lumefantrine` under it, and 8.5 read "on 400
+artemether-lumefantrine arms, `pfk13` frequency is indistinguishable from the pooled rate".
+Each sentence was literally true and the table taught the wrong thing anyway.
+
+The distinction is also sharper than "a component is missing", for two reasons.
+
+**Absent is not weakly measured.** There is no `pi` for the partner half at any value. The
+earlier version of the model at least had a number there, wrong though it was; the corrected
+one has no term. A reader who takes the result as "the markers were tried and did not
+predict" has it backwards for the partner drug, which was never tried.
+
+**The missing half is the half this document measured as mattering.** Section 5 is explicit:
+along its top row, where artemisinin is still effective, failure rises 6.5-fold with
+partner-drug resistance across 6 957 patients, and the stated mechanism is that `pfk13`
+produces delayed clearance while the partner drug produces treatment *failure* — which is the
+outcome being predicted. So the model is missing the component the project's own evidence
+names as the dominant driver of its own target, and a null result from it carries much less
+than a null result would otherwise. That is not a hedge; it is the difference between "the
+instrument read nothing" and "the instrument was pointed at the wrong half".
+
+Changed as a result, in `docs/BACKTEST_DESIGN.md` section 8: the result table gained a
+`component modelled` column saying **lumefantrine absent** / **amodiaquine absent** and its
+first column is now `arms drawn from`; 8.1 opens by naming what is predicted and what from
+before any figure; 8.5's claim is scoped to one component and now says outright that *"this
+framework was tested on artemether-lumefantrine" must not be written*; and the
+not-to-be-claimed list gains the reading this result least supports — "the markers do not
+work" — with the reason.
+
+Nothing in the measurements changed, and no figure moved.
+
 ## Changed in this review
 
 | file | what |
@@ -373,7 +415,7 @@ Not to be said: that Layer 3 was shown to lose. It was not, by this test or by P
 | `src/dse/ingest/who_threats_map.py` | `MEASURED_MUTATION_KIND`, derived from the type map |
 | `src/dse/evaluation/backtest.py` | `readable_components`; `PhiFit.at_bound`; `ScoreDifference` and `score_difference`; `_observed_failures`; the identifiability and orientation derivations |
 | `scripts/analysis/run_backtest.py` | names drugs, not genes; prints refusals, bounds, the interval and eight fold assignments |
-| `tests/boundary/test_backtest.py` | 8 tests added, three of them mutation-verified; the construction-true ones annotated |
+| `tests/boundary/test_backtest.py` | 8 tests added, three of them mutation-verified; the construction-true ones annotated; the two that read the real knowledge base guarded with `requires_knowledge_base` so the no-chemistry CI job skips them and keeps the other 22 |
 | `docs/BACKTEST_DESIGN.md` | section 8 replaced with the corrected result |
 | `docs/DECISIONS.md` | D-28 rewritten; D-29 added |
 
