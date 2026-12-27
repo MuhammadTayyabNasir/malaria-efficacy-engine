@@ -34,6 +34,34 @@ Import the GitHub repository, set `sonar.projectKey` and replace `REPLACE_ME` wi
 
 The free OSS plan applies to public repositories. Sonar also lists a separate Free plan with limited private analysis. Use Community Build for this private FYP repository if the team wants to keep analysis and reports local or the hosted plan is unsuitable. [SonarQube Cloud plans](https://docs.sonarsource.com/sonarqube-cloud/administering-sonarcloud/managing-subscription/subscription-plans)
 
+### Where the gate runs, and where it cannot
+
+Sonar runs on **pull requests, and on pushes to `main`**. It is skipped, with a notice
+naming the reason, on a push to any other branch.
+
+This is not a preference. SonarCloud bills *branch* analysis separately from *pull-request*
+analysis, and this organization's plan carries only the latter, so a push to `develop`
+answers
+
+```
+ERROR Failed to get Quality Gate status - Organization is not allowed to access data
+from non main branches.
+```
+
+and exits 3. That is a billing answer, not a finding. Until 27 December it turned **every
+merge into `develop` red** — three in a row on 26 and 27 December — while every
+`pull_request` run over the same code passed. A red check that cannot be made green trains
+people to stop reading red checks, which costs more than the check was worth.
+
+Nothing is given up. The pull request is where the gate earns its keep, because it reads
+the diff: coverage, duplication and new issues are measured **on new code**, which is the
+measurement that caught the 77 % coverage on PR #3. Pushes to `main` still get a full
+branch analysis, since `main` is the branch the plan covers.
+
+The decision lives in the `sonar_config` job rather than in the `sonar` job's `if`, so that
+a skip always states which of the two reasons applied. A gate that stops guarding without
+saying so is the failure this arrangement is meant to avoid.
+
 ### Local SonarQube Community Build
 
 ```sh
@@ -50,18 +78,47 @@ Review coverage, external issues and the quality gate in the local dashboard. [C
 
 On an eligible private GitHub repository, enable GitHub Code Security and set the repository variable `DSE_ENABLE_CODEQL=1` to activate the separate workflow. SARIF remains available from lint regardless of CodeQL availability. [GitHub code scanning setup](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning)
 
+## Dependency advisories
+
+The runtime audit (`pip-audit` over `pyproject.toml`'s `dependencies`) is **blocking**: these are
+the packages the engine ships with. The development audit is advisory, for the reason its own
+workflow comment gives.
+
+Two advisories are currently accepted — `CVE-2026-92786` (lightgbm) and `CVE-2026-137940`
+(pillow). Both lack a fixed release and neither is reachable from this code. The reasoning, with
+the greps that establish it, is in
+[`scripts/quality/accepted_advisories.py`](../scripts/quality/accepted_advisories.py) and in
+decision D-23.
+
+**An exemption here cannot go stale silently.** A second CI step re-runs the audit with nothing
+ignored and fails the build if an accepted advisory gains a fix version, or stops firing at all
+and leaves a dead entry. To check it by hand:
+
+```bash
+pip-audit --skip-editable -r runtime-requirements.txt --format json --output runtime-audit.json
+python scripts/quality/accepted_advisories.py runtime-audit.json
+```
+
+Adding an entry means writing why the vulnerable path is not one this project enters. "No fix
+exists" explains why upgrading is not the answer; it is not by itself an acceptance.
+
 ## Deferred work
 
 - The FSM executes its reference model now. The engine state-vocabulary check activates when `PipelineState` is available. Testing engine stage transitions and rollback requires the runtime interface.
-- Weighted bootstrap and the chi-squared stratified sampler use synthetic implementations. The determinism and stationarity checks also exercise the real balanced scaffold splitter.
+- The bootstrap and balanced scaffold checks use synthetic input populations and exercise the engine's resampling entry points. The Markov convergence case uses a synthetic chain with a known stationary distribution.
 - The strategy defines the production decision table, RDKit-backed metamorphic checks, dynamic all-uses measurement, mutation runs and full-pipeline evaluation. These require the relevant engine entry points, model artefacts or milestone fixtures.
 - Repository protection and reviewer assignment require repository administration. The SCM plan records the required settings and reviewer responsibilities.
 
+## Verification
+
+Python syntax was checked against the 3.10 grammar. Isolated execution passed the FSM structural checks and all 67 illegal event cases, 12 synthetic def-use cases and seven PR title examples. The workflow and issue-template YAML parsed. The workspace could not start the project's Python launcher or install a replacement through `uv`, so the full pytest suite, coverage gate and linters still need a runnable environment.
+
 ## Requests to the engine track
 
-- Align Pandera's declared dependency and import in `pyproject.toml` and `src/dse/contracts/schemas.py`. The declared range is below 0.23, and the imported `pandera.pandas` module was introduced in 0.24. This prevents fresh-install collection wherever contracts are imported. [Pandera 0.24 documentation](https://pandera.readthedocs.io/en/v0.24.0/)
+- Raise Pandera's lower bound to 0.24 if retaining the `pandera.pandas` import. The engine track widened the range to `>=0.22,<0.26`, which allows a compatible fresh install but still declares support for 0.22 and 0.23. The imported module was introduced in 0.24. [Pandera 0.24 documentation](https://pandera.readthedocs.io/en/v0.24.0/)
 - Move RDKit into an optional chemistry extra. CI currently installs the declared package and removes RDKit from its test environment before `pytest -q`. Keep chemistry imports lazy so the test and contract paths remain importable in that environment.
 - Replace Python 3.11-only `datetime.UTC` in `dse.utils.provenance` and any other core modules with a Python 3.10-compatible equivalent.
+- Review the initial DFG findings for unused `cls` parameters in three Pydantic validators and probe-only RDKit imports in the chemistry modules. The configured dead-store gate treats those as local definitions. Use an explicit discard binding where the protocol permits it, or propose a narrower policy for framework parameters with a rationale.
 - Validate request key lengths after trimming. Currently `" X "` becomes `"X"` and fails on a second validation. Empty and one-character normalised keys should be handled consistently. Update the recorded partitions and remove the strict expected-failure markers when fixed.
 - Confirm the policy for missing toxic recall. `EvaluationResult.meets_targets` currently returns a pass for missing recall after the ROC-AUC gate, while its docstring and the proposal's safety acceptance criterion call for evidence of toxic-class recall.
 - Publish `dse.pipeline.PipelineState` and the real transition entry point, including the exception contract for invalid events. Confirm the FR-07 unknown-trend and epidemiology cut-off semantics before wiring the decision-table cases to the indicator.

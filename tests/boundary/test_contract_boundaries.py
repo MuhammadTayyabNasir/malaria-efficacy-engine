@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
 
 import pandas as pd
@@ -40,8 +40,10 @@ from dse.contracts.schemas import (
 
 pytestmark = pytest.mark.boundary
 
-STAMP = datetime(2025, 1, 1, tzinfo=timezone.utc)
+STAMP = datetime(2025, 1, 1, tzinfo=UTC)
 DIGEST = sha256(b"fixture").hexdigest()
+YEAR_MIDPOINT = (EPI_YEAR_MIN + EPI_YEAR_MAX) // 2
+PROBABILITY_MIDPOINT = (PROB_MIN + PROB_MAX) / 2
 REQUEST = {"smiles": "CCO", "disease_key": "malaria_pf"}
 RESPONSE = {
     "request": REQUEST,
@@ -52,8 +54,12 @@ RESPONSE = {
     "efficacy_uncertainty": PROB_MIN,
     "applicability_in_domain": True,
     "applicability_distance": 0.0,
-    "production": {"timing": "monitor", "relative_scale": "low", "rule_id": "PR-03",
-                   "rationale": "Fixture"},
+    "production": {
+        "timing": "monitor",
+        "relative_scale": "low",
+        "rule_id": "PR-03",
+        "rationale": "Fixture",
+    },
     "model_version": "0.1.0",
     "engine_version": "0.1.0",
     "predicted_at": STAMP,
@@ -71,11 +77,18 @@ MANIFEST = {
     "sha256": DIGEST,
 }
 METRICS = (
-    "roc_auc", "pr_auc", "accuracy", "precision", "recall", "f1", "toxic_class_recall",
-    "brier_score", "expected_calibration_error",
+    "roc_auc",
+    "pr_auc",
+    "accuracy",
+    "precision",
+    "recall",
+    "f1",
+    "toxic_class_recall",
+    "brier_score",
+    "expected_calibration_error",
 )
 EVALUATION = {
-    **dict.fromkeys(METRICS, (PROB_MIN + PROB_MAX) / 2),
+    **dict.fromkeys(METRICS, PROBABILITY_MIDPOINT),
     "model_family": "fixture",
     "feature_set": "joined",
     "split_name": "test",
@@ -99,9 +112,15 @@ CARD = {
     "known_limitations": [],
 }
 CLEANING_COUNTERS = (
-    "rows_in", "rows_out", "dropped_unparseable_smiles", "dropped_missing_potency",
-    "dropped_out_of_range", "dropped_outside_mw_window", "dropped_censored_relation",
-    "merged_duplicates", "discarded_conflicting_duplicates",
+    "rows_in",
+    "rows_out",
+    "dropped_unparseable_smiles",
+    "dropped_missing_potency",
+    "dropped_out_of_range",
+    "dropped_outside_mw_window",
+    "dropped_censored_relation",
+    "merged_duplicates",
+    "discarded_conflicting_duplicates",
 )
 
 
@@ -109,13 +128,16 @@ def five_points(
     lower: int | float, nominal: int | float, upper: int | float
 ) -> tuple[tuple[int | float, bool], ...]:
     """Distinguish inclusive limits from either off-by-one rejection."""
-    return ((lower - 1, False), (lower, True), (nominal, True),
-            (upper, True), (upper + 1, False))
+    return ((lower - 1, False), (lower, True), (nominal, True), (upper, True), (upper + 1, False))
 
 
 def assert_field(
-    model: type[BaseModel], payload: dict[str, object], field: str, value: object,
-    accepted: bool, expected: object,
+    model: type[BaseModel],
+    payload: dict[str, object],
+    field: str,
+    value: object,
+    accepted: bool,
+    expected: object,
 ) -> None:
     """Guard against a passing negative test caused by an invalid sibling field."""
     data = {**payload, field: value}
@@ -132,21 +154,27 @@ def assert_field(
     [
         (model, payload, field, value, accepted)
         for model, payload, fields, lower, nominal, upper in (
-            (PredictionRequest, REQUEST, ("year",), EPI_YEAR_MIN,
-             (EPI_YEAR_MIN + EPI_YEAR_MAX) // 2, EPI_YEAR_MAX),
-            (PredictionResponse, RESPONSE,
-             ("efficacy_probability", "safety_probability", "efficacy_uncertainty"),
-             PROB_MIN, (PROB_MIN + PROB_MAX) / 2, PROB_MAX),
-            (EvaluationResult, EVALUATION, METRICS, PROB_MIN,
-             (PROB_MIN + PROB_MAX) / 2, PROB_MAX),
+            (PredictionRequest, REQUEST, ("year",), EPI_YEAR_MIN, YEAR_MIDPOINT, EPI_YEAR_MAX),
+            (
+                PredictionResponse,
+                RESPONSE,
+                ("efficacy_probability", "safety_probability", "efficacy_uncertainty"),
+                PROB_MIN,
+                PROBABILITY_MIDPOINT,
+                PROB_MAX,
+            ),
+            (EvaluationResult, EVALUATION, METRICS, PROB_MIN, PROBABILITY_MIDPOINT, PROB_MAX),
         )
         for field in fields
         for value, accepted in five_points(lower, nominal, upper)
     ],
 )
 def test_two_sided_scalar_bounds(
-    model: type[BaseModel], payload: dict[str, object], field: str,
-    value: int | float, accepted: bool,
+    model: type[BaseModel],
+    payload: dict[str, object],
+    field: str,
+    value: int | float,
+    accepted: bool,
 ) -> None:
     """Detect accidental widening or narrowing of published scalar limits."""
     assert_field(model, payload, field, value, accepted, value)
@@ -165,8 +193,11 @@ def test_two_sided_scalar_bounds(
 )
 @pytest.mark.parametrize("offset", [-1, 0, 1])
 def test_lower_only_bounds(
-    model: type[BaseModel], payload: dict[str, object], field: str,
-    minimum: int | float, offset: int,
+    model: type[BaseModel],
+    payload: dict[str, object],
+    field: str,
+    minimum: int | float,
+    offset: int,
 ) -> None:
     """Use three points when the field declares only a lower bound."""
     value = minimum + offset
@@ -230,9 +261,17 @@ def test_request_text_partitions(
 
 @pytest.mark.parametrize(
     ("value", "accepted"),
-    [("", False), (" " * len(DIGEST), False), (DIGEST[:-1], False), (DIGEST, True),
-     (DIGEST.upper(), True), (DIGEST + "a", False), ("\n" + DIGEST[1:], False),
-     ("\t" + DIGEST[1:], False), ("é" + DIGEST[1:], False)],
+    [
+        ("", False),
+        (" " * len(DIGEST), False),
+        (DIGEST[:-1], False),
+        (DIGEST, True),
+        (DIGEST.upper(), True),
+        (DIGEST + "a", False),
+        ("\n" + DIGEST[1:], False),
+        ("\t" + DIGEST[1:], False),
+        ("é" + DIGEST[1:], False),
+    ],
 )
 def test_digest_partitions(value: str, accepted: bool) -> None:
     """A manifest checksum must be precisely one normalised SHA-256 digest."""
@@ -242,15 +281,40 @@ def test_digest_partitions(value: str, accepted: bool) -> None:
 @pytest.mark.parametrize(
     ("model", "payload", "field"),
     [
-        *((PredictionResponse, RESPONSE, field) for field in (
-            "canonical_smiles", "inchikey", "model_version", "engine_version", "disclaimer")),
-        *((DatasetManifest, MANIFEST, field) for field in (
-            "dataset_id", "version", "source_name", "source_url", "source_version",
-            "licence", "produced_by_commit")),
+        *(
+            (PredictionResponse, RESPONSE, field)
+            for field in (
+                "canonical_smiles",
+                "inchikey",
+                "model_version",
+                "engine_version",
+                "disclaimer",
+            )
+        ),
+        *(
+            (DatasetManifest, MANIFEST, field)
+            for field in (
+                "dataset_id",
+                "version",
+                "source_name",
+                "source_url",
+                "source_version",
+                "licence",
+                "produced_by_commit",
+            )
+        ),
         (EvaluationResult, EVALUATION, "model_family"),
-        *((ModelCard, CARD, field) for field in (
-            "model_name", "model_version", "split_strategy", "intended_use",
-            "out_of_scope_use", "licence")),
+        *(
+            (ModelCard, CARD, field)
+            for field in (
+                "model_name",
+                "model_version",
+                "split_strategy",
+                "intended_use",
+                "out_of_scope_use",
+                "licence",
+            )
+        ),
     ],
 )
 @pytest.mark.parametrize("value", ["", "   ", "A\nB\tC", "éλ"])
@@ -263,8 +327,10 @@ def test_unconstrained_text_is_preserved(
 
 @pytest.mark.parametrize(
     ("field", "partitions"),
-    [("feature_set", ("chemistry_only", "joined", "epidemiology_only")),
-     ("split_name", ("train", "validation", "test"))],
+    [
+        ("feature_set", ("chemistry_only", "joined", "epidemiology_only")),
+        ("split_name", ("train", "validation", "test")),
+    ],
 )
 def test_evaluation_literal_partitions(field: str, partitions: tuple[str, ...]) -> None:
     """Metrics for an unknown feature set or fold cannot enter a model card."""
@@ -279,7 +345,8 @@ def test_model_card_requires_held_out_result(splits: tuple[str, ...]) -> None:
     """An exported card must disclose held-out performance even if training metrics exist."""
     data = {**CARD, "results": [{**EVALUATION, "split_name": split} for split in splits]}
     if "test" in splits:
-        assert tuple(result.split_name for result in ModelCard.model_validate(data).results) == splits
+        card = ModelCard.model_validate(data)
+        assert tuple(result.split_name for result in card.results) == splits
     else:
         with pytest.raises(ValidationError) as exc:
             ModelCard.model_validate(data)
@@ -290,22 +357,38 @@ def test_model_card_requires_held_out_result(splits: tuple[str, ...]) -> None:
 @pytest.mark.parametrize(
     ("model", "field", "lower", "nominal", "upper"),
     [
-        (RawBioactivitySchema, "pchembl_value", PCHEMBL_MIN, DEFAULT_ACTIVITY_THRESHOLD,
-         PCHEMBL_MAX),
-        (CleanBioactivitySchema, "pchembl_value", PCHEMBL_MIN, DEFAULT_ACTIVITY_THRESHOLD,
-         PCHEMBL_MAX),
-        (EpidemiologySchema, "prevalence_per_1000", PREVALENCE_MIN,
-         (PREVALENCE_MIN + PREVALENCE_MAX) / 2, PREVALENCE_MAX),
-        (EpidemiologySchema, "resistance_fraction", RESISTANCE_MIN,
-         (RESISTANCE_MIN + RESISTANCE_MAX) / 2, RESISTANCE_MAX),
-        *((model, "year", EPI_YEAR_MIN, (EPI_YEAR_MIN + EPI_YEAR_MAX) // 2, EPI_YEAR_MAX)
-          for model in (EpidemiologySchema, JoinedDatasetSchema)),
+        *(
+            (model, "pchembl_value", PCHEMBL_MIN, DEFAULT_ACTIVITY_THRESHOLD, PCHEMBL_MAX)
+            for model in (RawBioactivitySchema, CleanBioactivitySchema)
+        ),
+        (
+            EpidemiologySchema,
+            "prevalence_per_1000",
+            PREVALENCE_MIN,
+            (PREVALENCE_MIN + PREVALENCE_MAX) / 2,
+            PREVALENCE_MAX,
+        ),
+        (
+            EpidemiologySchema,
+            "resistance_fraction",
+            RESISTANCE_MIN,
+            (RESISTANCE_MIN + RESISTANCE_MAX) / 2,
+            RESISTANCE_MAX,
+        ),
+        *(
+            (model, "year", EPI_YEAR_MIN, YEAR_MIDPOINT, EPI_YEAR_MAX)
+            for model in (EpidemiologySchema, JoinedDatasetSchema)
+        ),
     ],
 )
 @pytest.mark.parametrize("point", range(5))
 def test_tabular_numeric_bounds(
-    model: type[pa.DataFrameModel], field: str, lower: int | float, nominal: int | float,
-    upper: int | float, point: int,
+    model: type[pa.DataFrameModel],
+    field: str,
+    lower: int | float,
+    nominal: int | float,
+    upper: int | float,
+    point: int,
 ) -> None:
     """Exercise each real Pandera column independently of fixture defaults."""
     value, accepted = five_points(lower, nominal, upper)[point]
@@ -330,10 +413,14 @@ def test_cleaning_molecular_weight_window(point: int, monkeypatch: pytest.Monkey
         return smiles, "LFQSCWFLJHTTHZ-UHFFFAOYSA-N", weight
 
     monkeypatch.setattr(clean, "standardise_molecule", molecule)
-    raw = pd.DataFrame({
-        "smiles": ["CCO"], "standard_relation": ["="], "molecule_id": ["fixture"],
-        "pchembl_value": [DEFAULT_ACTIVITY_THRESHOLD],
-    })
+    raw = pd.DataFrame(
+        {
+            "smiles": ["CCO"],
+            "standard_relation": ["="],
+            "molecule_id": ["fixture"],
+            "pchembl_value": [DEFAULT_ACTIVITY_THRESHOLD],
+        }
+    )
     frame, report = clean.clean_bioactivity(raw, disease_key="malaria_pf")
     assert len(frame) == report.rows_out == int(accepted)
     assert report.dropped_outside_mw_window == int(not accepted)
@@ -354,10 +441,14 @@ def test_cleaning_activity_threshold(
         return smiles, "LFQSCWFLJHTTHZ-UHFFFAOYSA-N", (MW_MIN + MW_MAX) / 2
 
     monkeypatch.setattr(clean, "standardise_molecule", molecule)
-    raw = pd.DataFrame({
-        "smiles": ["CCO"], "standard_relation": ["="], "molecule_id": ["fixture"],
-        "pchembl_value": [DEFAULT_ACTIVITY_THRESHOLD + offset],
-    })
+    raw = pd.DataFrame(
+        {
+            "smiles": ["CCO"],
+            "standard_relation": ["="],
+            "molecule_id": ["fixture"],
+            "pchembl_value": [DEFAULT_ACTIVITY_THRESHOLD + offset],
+        }
+    )
     frame, report = clean.clean_bioactivity(raw, disease_key="malaria_pf")
     assert report.rows_out == 1
     assert frame["activity_label"].tolist() == [label.value]

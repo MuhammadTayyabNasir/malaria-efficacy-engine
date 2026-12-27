@@ -11,9 +11,7 @@ from hypothesis import settings
 
 settings.register_profile("dev", max_examples=50, deadline=None)
 settings.register_profile("ci", max_examples=250, deadline=500)
-settings.load_profile(
-    "ci" if os.environ.get("CI", "").lower() not in {"", "0", "false"} else "dev"
-)
+settings.load_profile("ci" if os.environ.get("CI", "").lower() not in {"", "0", "false"} else "dev")
 
 
 @pytest.fixture

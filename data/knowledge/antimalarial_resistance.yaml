@@ -1,0 +1,629 @@
+# Antimalarial drug -> molecular resistance marker knowledge base.
+#
+# WHAT THIS IS
+# ------------
+# Layer 2 of the engine is "mechanism": the hinge that lets a molecule's structure be
+# connected to a region's resistance history.  Resistance is mechanism-specific -- a
+# compound is only exposed to the resistance that affects its mechanism -- so this file
+# records, for every antimalarial in current or recent use, which parasite gene and
+# which mutation in that gene predicts its failure, and how strong the literature says
+# that drug-marker link is.
+#
+# PLAIN-LANGUAGE PRIMER (the project owner is a software engineer, not a pharmacologist)
+# --------------------------------------------------------------------------------------
+# A "marker" is a change in the parasite's DNA that goes together with the drug no
+# longer working.  `pfcrt` means "P. falciparum chloroquine resistance transporter" --
+# a protein that pumps chloroquine out of the compartment where it would do damage.
+# `K76T` reads: at position 76 of that protein the amino acid lysine (K) has been
+# replaced by threonine (T).  `pfmdr1` is a second pump; `pfdhfr` and `pfdhps` are the
+# two enzymes the antifolate drugs block; `pfcytb` is cytochrome b, the respiratory
+# protein atovaquone blocks; `pfk13` ("Kelch 13") is the protein whose mutations slow
+# the parasite's clearance after an artemisinin.  "Increased copy number" means the
+# parasite carries extra duplicates of a gene, so it makes more of the pump -- a
+# different mechanism from a point mutation and recorded as such.
+#
+# RULES THIS FILE FOLLOWS
+# -----------------------
+# 1. Every row carries a citation.  A row with no citation is a validation error, not a
+#    gap to be filled in later.
+# 2. `association_strength` uses WHO's own wording wherever WHO classifies the link.
+#    WHO applies its validated / candidate-or-associated scheme ONLY to PfK13.  For
+#    every other drug, WHO's Table 3 either tabulates a gene and mutation (recorded
+#    here as `listed_molecular_marker`), or says "Yet to be validated", or says
+#    "Resistance not documented".  Those last two are DIFFERENT STATES and are never
+#    merged: "yet to be validated" means resistance is expected and a marker is being
+#    looked for; "resistance not documented" means no resistance has been reported at
+#    all.  Collapsing them would fabricate certainty in both directions.
+# 3. `classification_is_inferred` is false when the cited document states the
+#    classification in its own words, and true when this file derived it.  Nothing in
+#    this file is currently inferred; the field exists so that an inferred row can never
+#    be mistaken for a quoted one.  This is the same discipline as the
+#    `resistance_is_imputed` flag in `dse.ingest.who_gho`.
+# 4. No structure is written from memory.  Every SMILES and InChIKey was fetched from
+#    ChEMBL, cross-checked against PubChem, and round-tripped through RDKit; the test
+#    suite re-derives every InChIKey from its SMILES on every run.
+#
+# WHAT IS DELIBERATELY ABSENT -- see docs/MECHANISM_KB.md.
+
+schema_version: 1
+disease_key: malaria_pf
+organism: Plasmodium falciparum
+compiled_on: 2026-12-23
+
+# ----------------------------------------------------------------------------------
+# Citations.  Every marker row names one of these keys; the loader rejects a key that
+# is not defined here, and a row that names none.
+# ----------------------------------------------------------------------------------
+sources:
+  who_2020_table3:
+    citation: >-
+      World Health Organization. Report on antimalarial drug efficacy, resistance and
+      response: 10 years of surveillance (2010-2019). Geneva: WHO; 2020.
+      ISBN 978-92-4-001281-3. Table 3, "Molecular markers of resistance to antimalarial
+      drugs for P. falciparum", p. 22.
+    url: https://www.who.int/publications/i/item/9789240012813
+    as_of: 2020-11-19
+    kind: who_guidance
+  who_2020_table4:
+    citation: >-
+      World Health Organization. Report on antimalarial drug efficacy, resistance and
+      response: 10 years of surveillance (2010-2019). Geneva: WHO; 2020.
+      ISBN 978-92-4-001281-3. Table 4, "Current list of validated and candidate or
+      associated PfK13 mutations", p. 24; criteria in Box 4, p. 23.
+    url: https://www.who.int/publications/i/item/9789240012813
+    as_of: 2020-11-19
+    kind: who_guidance
+  who_wmr_2025:
+    citation: >-
+      World Health Organization. World malaria report 2025. Geneva: WHO; 2025.
+      ISBN 978-92-4-011782-2. Chapter 7, "Antimalarial drug resistance: progress and
+      challenges ahead"; Fig. 7.3 caption names A675V and C469Y as validated markers of
+      artemisinin partial resistance.
+    url: https://www.who.int/publications/i/item/9789240117822
+    as_of: 2025-12-04
+    kind: who_guidance
+  who_africa_2022:
+    citation: >-
+      World Health Organization. Strategy to respond to antimalarial drug resistance in
+      Africa. Geneva: WHO; 2022. ISBN 978-92-4-006026-5, p. 62 (only PfKelch13 mutations
+      have been validated as markers of artemisinin partial resistance; the current list
+      is maintained on the WHO Global Malaria Programme website) and p. 39 (no known,
+      validated markers of resistance for amodiaquine and lumefantrine).
+    url: https://www.who.int/publications/i/item/9789240060265
+    as_of: 2022-11-18
+    kind: who_guidance
+  sidhu_2002:
+    citation: >-
+      Sidhu ABS, Verdier-Pinard D, Fidock DA. Chloroquine resistance in Plasmodium
+      falciparum malaria parasites conferred by pfcrt mutations. Science.
+      2002;298(5591):210-3.
+    url: https://doi.org/10.1126/science.1074045
+    as_of: 2002-10-04
+    kind: peer_reviewed
+  reed_2000:
+    citation: >-
+      Reed MB, Saliba KJ, Caruana SR, Kirk K, Cowman AF. Pgh1 modulates sensitivity and
+      resistance to multiple antimalarials in Plasmodium falciparum. Nature.
+      2000;403(6772):906-9.
+    url: https://doi.org/10.1038/35002615
+    as_of: 2000-02-24
+    kind: peer_reviewed
+  price_2004:
+    citation: >-
+      Price RN, Uhlemann A-C, Brockman A, McGready R, Ashley E, Phaipun L et al.
+      Mefloquine resistance in Plasmodium falciparum and increased pfmdr1 gene copy
+      number. Lancet. 2004;364(9432):438-47.
+    url: https://doi.org/10.1016/S0140-6736(04)16767-6
+    as_of: 2004-07-31
+    kind: peer_reviewed
+  duraisingh_1997:
+    citation: >-
+      Duraisingh MT, Drakeley CJ, Muller O, Bailey R, Snounou G, Targett GAT et al.
+      Evidence for selection for the tyrosine-86 allele of the pfmdr1 gene of Plasmodium
+      falciparum by chloroquine and amodiaquine. Parasitology. 1997;114(3):205-11.
+    url: https://doi.org/10.1017/S0031182096008487
+    as_of: 1997-03-01
+    kind: peer_reviewed
+  humphreys_2007:
+    citation: >-
+      Humphreys GS, Merinopoulos I, Ahmed J, Whitty CJM, Mutabingwa TK, Sutherland CJ
+      et al. Amodiaquine and artemether-lumefantrine select distinct alleles of the
+      Plasmodium falciparum mdr1 gene in Tanzanian children treated for uncomplicated
+      malaria. Antimicrob Agents Chemother. 2007;51(3):991-7.
+    url: https://doi.org/10.1128/AAC.00875-06
+    as_of: 2007-03-01
+    kind: peer_reviewed
+  witkowski_2017:
+    citation: >-
+      Witkowski B, Duru V, Khim N, Ross LS, Saintpierre B, Beghain J et al. A surrogate
+      marker of piperaquine-resistant Plasmodium falciparum malaria: a
+      phenotype-genotype association study. Lancet Infect Dis. 2017;17(2):174-83.
+    url: https://doi.org/10.1016/S1473-3099(16)30415-7
+    as_of: 2017-02-01
+    kind: peer_reviewed
+  ross_2018:
+    citation: >-
+      Ross LS, Dhingra SK, Mok S, Yeo T, Wicht KJ, Kumpornsin K et al. Emerging
+      Southeast Asian PfCRT mutations confer Plasmodium falciparum resistance to the
+      first-line antimalarial piperaquine. Nat Commun. 2018;9:3314.
+    url: https://doi.org/10.1038/s41467-018-05652-0
+    as_of: 2018-08-17
+    kind: peer_reviewed
+  basco_2000:
+    citation: >-
+      Basco LK, Ringwald P. Molecular epidemiology of malaria in Yaounde, Cameroon. VI.
+      Sequence variations in the Plasmodium falciparum dihydrofolate
+      reductase-thymidylate synthase gene and in vitro resistance to pyrimethamine and
+      cycloguanil. Am J Trop Med Hyg. 2000;62(2):271-6.
+    url: https://doi.org/10.4269/ajtmh.2000.62.271
+    as_of: 2000-02-01
+    kind: peer_reviewed
+  hyde_2007:
+    citation: >-
+      Hyde JE. Drug-resistant malaria - an insight. FEBS J. 2007;274(18):4688-98.
+    url: https://doi.org/10.1111/j.1742-4658.2007.05999.x
+    as_of: 2007-09-01
+    kind: peer_reviewed
+  staines_2017:
+    citation: >-
+      Staines HM, Burrow R, Teo BH-Y, Chis Ster I, Kremsner PG, Krishna S. Clinical
+      implications of Plasmodium resistance to atovaquone/proguanil: a systematic review
+      and meta-analysis. J Antimicrob Chemother. 2017;73(3):581-95.
+    url: https://doi.org/10.1093/jac/dkx431
+    as_of: 2017-11-21
+    kind: peer_reviewed
+  musset_2006:
+    citation: >-
+      Musset L, Bouchaud O, Matheron S, Massias L, Le Bras J. Clinical
+      atovaquone-proguanil resistance of Plasmodium falciparum associated with
+      cytochrome b codon 268 mutations. Microbes Infect. 2006;8(11):2599-604.
+    url: https://doi.org/10.1016/j.micinf.2006.07.011
+    as_of: 2006-09-01
+    kind: peer_reviewed
+  ariey_2014:
+    citation: >-
+      Ariey F, Witkowski B, Amaratunga C, Beghain J, Langlois A-C, Khim N et al. A
+      molecular marker of artemisinin-resistant Plasmodium falciparum malaria. Nature.
+      2014;505(7481):50-5.
+    url: https://doi.org/10.1038/nature12876
+    as_of: 2014-01-02
+    kind: peer_reviewed
+  menard_2016:
+    citation: >-
+      Menard D, Khim N, Beghain J, Adegnika AA, Shafiul-Alam M, Amodu O et al. A
+      worldwide map of Plasmodium falciparum K13-propeller polymorphisms. N Engl J Med.
+      2016;374(25):2453-64.
+    url: https://doi.org/10.1056/NEJMoa1513137
+    as_of: 2016-06-23
+    kind: peer_reviewed
+  chembl_api:
+    citation: >-
+      ChEMBL database, EMBL-EBI. Structures retrieved from the ChEMBL REST API
+      (/chembl/api/data/molecule) and cross-checked against the PubChem PUG-REST API.
+    url: https://www.ebi.ac.uk/chembl/
+    as_of: 2026-12-23
+    kind: structure_database
+
+# ----------------------------------------------------------------------------------
+# Drugs.  One entry per single molecular entity, because a reference compound must have
+# exactly one structure.  Fixed-dose combinations are in `combinations` below and point
+# back at these entries by name.
+#
+# `markers` is a list of (gene, mutation, kind, strength, citation) records.  A drug
+# with no marker still gets exactly one record, whose `association_strength` says which
+# kind of nothing it is.
+#
+# `shares_markers_with` makes explicit that a derivative's markers are not a separate
+# finding: WHO's Table 3 row is for "Artemisinin and its derivatives" as a class, so the
+# markers are recorded once on artemisinin and attributed to each derivative with
+# `marker_assignment: class`.  Without this field, four copies of the PfK13 table would
+# look like four independent observations.
+# ----------------------------------------------------------------------------------
+drugs:
+  - drug_name: chloroquine
+    drug_class: 4-aminoquinoline
+    structure:
+      smiles: CCN(CC)CCCC(C)Nc1ccnc2cc(Cl)ccc12
+      inchikey: WHTVZRBIWZFKQO-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL76
+      citation: chembl_api
+    markers:
+      - gene: pfcrt
+        mutation: K76T
+        kind: point_mutation
+        strength: listed_molecular_marker
+        citation: who_2020_table3
+        note: >-
+          The marker WHO lists first for chloroquine. K76T alone is necessary but not
+          sufficient; WHO records it as "K76T + different sets of mutations at other
+          codons".
+      - gene: pfcrt
+        mutation: C72S
+        kind: haplotype_codon
+        strength: listed_molecular_marker
+        citation: who_2020_table3
+        note: >-
+          Listed by WHO only as one of the "other codons" that accompany K76T in
+          resistant haplotypes, not as an independent marker.
+      - { gene: pfcrt, mutation: M74I, kind: haplotype_codon, strength: listed_molecular_marker, citation: who_2020_table3, note: "Accompanying codon in K76T haplotypes; not an independent marker." }
+      - { gene: pfcrt, mutation: N75E, kind: haplotype_codon, strength: listed_molecular_marker, citation: who_2020_table3, note: "Accompanying codon in K76T haplotypes; not an independent marker." }
+      - { gene: pfcrt, mutation: A220S, kind: haplotype_codon, strength: listed_molecular_marker, citation: who_2020_table3, note: "Accompanying codon in K76T haplotypes; not an independent marker." }
+      - { gene: pfcrt, mutation: Q271E, kind: haplotype_codon, strength: listed_molecular_marker, citation: who_2020_table3, note: "Accompanying codon in K76T haplotypes; not an independent marker." }
+      - { gene: pfcrt, mutation: N326S, kind: haplotype_codon, strength: listed_molecular_marker, citation: who_2020_table3, note: "Accompanying codon in K76T haplotypes; not an independent marker." }
+      - { gene: pfcrt, mutation: I356T, kind: haplotype_codon, strength: listed_molecular_marker, citation: who_2020_table3, note: "Accompanying codon in K76T haplotypes; not an independent marker." }
+      - { gene: pfcrt, mutation: R371I, kind: haplotype_codon, strength: listed_molecular_marker, citation: sidhu_2002, note: "Accompanying codon in K76T haplotypes; allelic-exchange evidence that pfcrt mutations confer chloroquine resistance." }
+      - { gene: pfmdr1, mutation: N86Y, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO lists pfmdr1 for chloroquine 'in combination with Pfcrt mutations only'." }
+      - { gene: pfmdr1, mutation: Y184F, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO lists pfmdr1 for chloroquine 'in combination with Pfcrt mutations only'." }
+      - { gene: pfmdr1, mutation: S1034C, kind: point_mutation, strength: listed_molecular_marker, citation: reed_2000, note: "WHO lists pfmdr1 for chloroquine 'in combination with Pfcrt mutations only'; Pgh1 modulates sensitivity to multiple antimalarials." }
+      - { gene: pfmdr1, mutation: N1042D, kind: point_mutation, strength: listed_molecular_marker, citation: reed_2000, note: "WHO lists pfmdr1 for chloroquine 'in combination with Pfcrt mutations only'." }
+      - { gene: pfmdr1, mutation: D1246Y, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO lists pfmdr1 for chloroquine 'in combination with Pfcrt mutations only'." }
+
+  - drug_name: amodiaquine
+    drug_class: 4-aminoquinoline (Mannich base)
+    structure:
+      smiles: CCN(CC)Cc1cc(Nc2ccnc3cc(Cl)ccc23)ccc1O
+      inchikey: OVCDSSHSILBFBN-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL682
+      citation: chembl_api
+    markers:
+      - gene: pfmdr1
+        mutation: N86Y
+        kind: point_mutation
+        strength: yet_to_be_validated
+        citation: who_2020_table3
+        note: >-
+          WHO's Table 3 entry for amodiaquine is the words "Yet to be validated"; the
+          same row notes that studies show amodiaquine selects for pfmdr1 86Y. The
+          selection is recorded; the drug-marker association is not validated. WHO
+          restated in 2022 that there are no known validated markers for amodiaquine.
+      - gene: pfmdr1
+        mutation: null
+        kind: allele_selection
+        strength: yet_to_be_validated
+        citation: duraisingh_1997
+        note: >-
+          Selection for the tyrosine-86 allele by chloroquine and amodiaquine, the
+          observation WHO's Table 3 note rests on. Recorded at gene level because the
+          finding is directional selection, not a validated failure marker.
+
+  - drug_name: sulfadoxine
+    drug_class: sulfonamide (antifolate)
+    structure:
+      smiles: COc1ncnc(NS(=O)(=O)c2ccc(N)cc2)c1OC
+      inchikey: PJSFRIWCGOHTNF-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL1539
+      citation: chembl_api
+    markers:
+      - { gene: pfdhps, mutation: S436A, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO lists codon 436 as S436A/F." }
+      - { gene: pfdhps, mutation: S436F, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO lists codon 436 as S436A/F." }
+      - { gene: pfdhps, mutation: A437G, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhps, mutation: K540E, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhps, mutation: A581G, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhps, mutation: A613T, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO lists codon 613 as A613T/S." }
+      - { gene: pfdhps, mutation: A613S, kind: point_mutation, strength: listed_molecular_marker, citation: hyde_2007, note: "WHO lists codon 613 as A613T/S, citing this review." }
+
+  - drug_name: pyrimethamine
+    drug_class: diaminopyrimidine (antifolate)
+    structure:
+      smiles: CCc1nc(N)nc(N)c1-c1ccc(Cl)cc1
+      inchikey: WKSAUQYGYAYLPV-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL36
+      citation: chembl_api
+    markers:
+      - { gene: pfdhfr, mutation: N51I, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhfr, mutation: C59R, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhfr, mutation: S108N, kind: point_mutation, strength: listed_molecular_marker, citation: basco_2000, note: "The first of the sequential pfdhfr substitutions; WHO's Table 3 cites this study." }
+      - { gene: pfdhfr, mutation: I164L, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "The fourth substitution; associated with high-level antifolate resistance." }
+
+  - drug_name: proguanil
+    drug_class: biguanide (antifolate)
+    structure:
+      smiles: CC(C)NC(=N)NC(=N)Nc1ccc(Cl)cc1
+      inchikey: SSOLNOMRVKKSON-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL1377
+      citation: chembl_api
+    markers:
+      - { gene: pfdhfr, mutation: A16V, kind: point_mutation, strength: listed_molecular_marker, citation: staines_2017, note: "WHO lists A16V for proguanil but not for pyrimethamine; cycloguanil, proguanil's active metabolite, is the affected drug." }
+      - { gene: pfdhfr, mutation: N51I, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhfr, mutation: C59R, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhfr, mutation: S108N, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+      - { gene: pfdhfr, mutation: I164L, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: null }
+
+  - drug_name: mefloquine
+    drug_class: 4-quinolinemethanol (amino-alcohol)
+    structure:
+      smiles: OC(c1cc(C(F)(F)F)nc2c(C(F)(F)F)cccc12)C1CCCCN1
+      inchikey: XEEQGYMUWCZPDN-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL416956
+      citation: chembl_api
+    markers:
+      - gene: pfmdr1
+        mutation: null
+        kind: copy_number_amplification
+        strength: listed_molecular_marker
+        citation: price_2004
+        note: >-
+          The marker is extra copies of the whole pfmdr1 gene, not a change at one
+          codon, so `mutation` is deliberately absent rather than guessed. WHO's Table 3
+          records it as "Pfmdr1 increased copy number".
+
+  - drug_name: lumefantrine
+    drug_class: aryl-amino alcohol
+    structure:
+      smiles: CCCCN(CCCC)CC(O)c1cc(Cl)cc2c1-c1ccc(Cl)cc1/C2=C/c1ccc(Cl)cc1
+      inchikey: DYLGFOYVTXJFJP-MYYYXRDXSA-N
+      source: chembl
+      accession: CHEMBL38827
+      citation: chembl_api
+    markers:
+      - gene: pfmdr1
+        mutation: N86
+        kind: wild_type_allele_selection
+        strength: yet_to_be_validated
+        citation: who_2020_table3
+        note: >-
+          WHO's Table 3 entry for lumefantrine is "Yet to be validated"; the row notes
+          that lumefantrine selects for pfmdr1 N86. N86 is the WILD-TYPE allele, so this
+          is selection in the opposite direction to amodiaquine's 86Y, and the kind is
+          recorded as `wild_type_allele_selection` so N86 can never be read as a
+          resistance mutation. WHO restated in 2022 that there are no known validated
+          markers for lumefantrine.
+      - gene: pfmdr1
+        mutation: null
+        kind: allele_selection
+        strength: yet_to_be_validated
+        citation: humphreys_2007
+        note: >-
+          Amodiaquine and artemether-lumefantrine select distinct pfmdr1 alleles in the
+          same population -- the evidence behind the opposing directions. Recorded at
+          gene level, as for amodiaquine, because the finding is directional selection
+          rather than a validated failure marker.
+
+  - drug_name: piperaquine
+    drug_class: bisquinoline (4-aminoquinoline)
+    structure:
+      smiles: Clc1ccc2c(N3CCN(CCCN4CCN(c5ccnc6cc(Cl)ccc56)CC4)CC3)ccnc2c1
+      inchikey: UCRHFBCYFMIWHC-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL303933
+      citation: chembl_api
+    markers:
+      - gene: pfplasmepsin2-3
+        mutation: null
+        kind: copy_number_amplification
+        strength: listed_molecular_marker
+        citation: witkowski_2017
+        note: >-
+          Extra copies of the tandem plasmepsin 2-3 genes. WHO's Table 3 records it as
+          "Pfpm2-3 increased copy number" and cites this study.
+      - { gene: pfcrt, mutation: T93S, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO: detected in vivo and in vitro." }
+      - { gene: pfcrt, mutation: H97Y, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO: detected in vivo and in vitro." }
+      - { gene: pfcrt, mutation: F145I, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO: detected in vivo and in vitro." }
+      - { gene: pfcrt, mutation: I218F, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO: detected in vivo and in vitro." }
+      - { gene: pfcrt, mutation: C350R, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO: detected in vivo." }
+      - { gene: pfcrt, mutation: M343L, kind: point_mutation, strength: listed_molecular_marker, citation: ross_2018, note: "WHO: detected IN VITRO ONLY. No in vivo detection is recorded, so this row must not be read as clinical evidence." }
+      - { gene: pfcrt, mutation: G353V, kind: point_mutation, strength: listed_molecular_marker, citation: ross_2018, note: "WHO: detected IN VITRO ONLY. No in vivo detection is recorded, so this row must not be read as clinical evidence." }
+
+  - drug_name: artemisinin
+    drug_class: sesquiterpene lactone (endoperoxide)
+    structure:
+      smiles: C[C@@H]1CC[C@H]2[C@@H](C)C(=O)O[C@@H]3O[C@@]4(C)CC[C@@H]1[C@]32OO4
+      inchikey: BLUAFEHZUWYNDE-NNWCWBAJSA-N
+      source: chembl
+      accession: CHEMBL269671
+      citation: chembl_api
+    markers:
+      # WHO 2020 Table 4, "Validated" column, in WHO's own order.
+      - { gene: pfk13, mutation: F446I, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: N458Y, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: M476I, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: Y493H, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: R539T, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: I543T, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: P553L, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: R561H, kind: point_mutation, strength: validated, citation: who_2020_table4, note: "The mutation whose spread in Rwanda was the first clear evidence of artemisinin partial resistance in Africa (WHO, World malaria report 2025, Ch. 7)." }
+      - { gene: pfk13, mutation: P574L, kind: point_mutation, strength: validated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: C580Y, kind: point_mutation, strength: validated, citation: ariey_2014, note: "The founding K13 marker, identified in Cambodia; WHO's Table 3 cites this study for the gene." }
+      # WHO 2020 Table 4, "Candidate or associated" column.
+      - { gene: pfk13, mutation: P441L, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: "Mainly reported in southern Africa (WHO, World malaria report 2025, Ch. 7)." }
+      - { gene: pfk13, mutation: G449A, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: C469F, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: "WHO's 2020 Table 4 lists codon 469 as C469F/Y. Only the Y allele was later named validated; F was not, and is left here as candidate." }
+      - { gene: pfk13, mutation: A481V, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: R515K, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: P527H, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: N537I, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: "WHO lists codon 537 as N537I/D." }
+      - { gene: pfk13, mutation: N537D, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: "WHO lists codon 537 as N537I/D." }
+      - { gene: pfk13, mutation: G538V, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: V568G, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: null }
+      - { gene: pfk13, mutation: R622I, kind: point_mutation, strength: candidate_or_associated, citation: who_2020_table4, note: "Still recorded at WHO's 2020 classification. The World malaria report 2025 reports R622I spreading across the Horn of Africa and counts Eritrea among four countries with confirmed artemisinin partial resistance, which implies validated status, but no WHO document reachable from here states that in words. Upgrading it would be this file's inference, not WHO's wording. See docs/MECHANISM_KB.md." }
+      # Re-classified since 2020 by WHO's own wording in the World malaria report 2025.
+      - { gene: pfk13, mutation: C469Y, kind: point_mutation, strength: validated, citation: who_wmr_2025, note: "Candidate in WHO's 2020 Table 4 (as part of C469F/Y); named a validated marker in the World malaria report 2025, Fig. 7.3. Reported in Uganda." }
+      - { gene: pfk13, mutation: A675V, kind: point_mutation, strength: validated, citation: who_wmr_2025, note: "Candidate in WHO's 2020 Table 4; named a validated marker in the World malaria report 2025, Fig. 7.3. Reported in Uganda." }
+      # Explicitly recorded non-markers, so a reader cannot take their absence for a gap.
+      - { gene: pfk13, mutation: A578S, kind: point_mutation, strength: not_associated, citation: who_2020_table4, note: "WHO: identified in several studies in Asia and Africa 'but has not been associated with clinical or in vitro resistance to artemisinin'. Recorded so that finding A578S in a sample is not mistaken for a resistance signal." }
+      - { gene: pfk13, mutation: E252Q, kind: point_mutation, strength: candidate_or_associated, citation: menard_2016, note: "Outside the BTB/POZ and propeller domain. WHO: associated with delayed clearance, but in vitro the association appears to depend on other mutations." }
+
+  - drug_name: dihydroartemisinin
+    drug_class: sesquiterpene lactone (endoperoxide)
+    structure:
+      smiles: C[C@H]1[C@@H](O)O[C@@H]2O[C@@]3(C)CC[C@H]4[C@H](C)CC[C@@H]1[C@@]24OO3
+      inchikey: BJDCWCLMFKKGEE-ISOSDAIHSA-N
+      source: chembl
+      accession: CHEMBL307261
+      citation: chembl_api
+      note: >-
+        ChEMBL's preferred name for this entry is ARTENIMOL, the INN for
+        dihydroartemisinin. It is the active metabolite of artesunate and artemether.
+        Dihydroartemisinin has two anomers at the lactol carbon; this is the
+        beta-anomer record that PubChem CID 3000518 also returns for "artenimol".
+    shares_markers_with: artemisinin
+
+  - drug_name: artesunate
+    drug_class: sesquiterpene lactone (endoperoxide)
+    structure:
+      smiles: C[C@H]1[C@H](OC(=O)CCC(=O)O)O[C@@H]2O[C@@]3(C)CC[C@H]4[C@H](C)CC[C@@H]1[C@@]24OO3
+      inchikey: FIHJKUPKCHIPAT-AHIGJZGOSA-N
+      source: chembl
+      accession: CHEMBL361497
+      citation: chembl_api
+    shares_markers_with: artemisinin
+
+  - drug_name: artemether
+    drug_class: sesquiterpene lactone (endoperoxide)
+    structure:
+      smiles: CO[C@H]1O[C@@H]2O[C@@]3(C)CC[C@H]4[C@H](C)CC[C@@H]([C@H]1C)[C@@]24OO3
+      inchikey: SXYIRMFQILZOAM-HVNFFKDJSA-N
+      source: chembl
+      accession: CHEMBL566534
+      citation: chembl_api
+    shares_markers_with: artemisinin
+
+  - drug_name: atovaquone
+    drug_class: naphthoquinone
+    structure:
+      smiles: O=C1C(O)=C([C@H]2CC[C@H](c3ccc(Cl)cc3)CC2)C(=O)c2ccccc21
+      inchikey: KUCQYCKVKVOKAY-CTYIDZIISA-N
+      source: chembl
+      accession: CHEMBL1450
+      citation: chembl_api
+      note: >-
+        ChEMBL and PubChem disagree here and ChEMBL is used as the source of record.
+        ChEMBL CHEMBL1450 carries the trans ring relationship and hence the InChIKey
+        KUCQYCKVKVOKAY-CTYIDZIISA-N; PubChem CID 74989, titled "atovaquone", has
+        undefined stereochemistry and the different key BSJMWHQBCZFXBR-UHFFFAOYSA-N, and
+        no PubChem CID resolves ChEMBL's key. The marketed drug is the trans isomer, so
+        the stereo-defined record is the correct reference compound. See
+        docs/MECHANISM_KB.md.
+    markers:
+      - { gene: pfcytb, mutation: Y268N, kind: point_mutation, strength: listed_molecular_marker, citation: who_2020_table3, note: "WHO lists codon 268 as Y268N/S/C." }
+      - { gene: pfcytb, mutation: Y268S, kind: point_mutation, strength: listed_molecular_marker, citation: musset_2006, note: "WHO lists codon 268 as Y268N/S/C and cites this study for clinical atovaquone-proguanil failure." }
+      - { gene: pfcytb, mutation: Y268C, kind: point_mutation, strength: listed_molecular_marker, citation: staines_2017, note: "WHO lists codon 268 as Y268N/S/C." }
+
+  - drug_name: primaquine
+    drug_class: 8-aminoquinoline
+    structure:
+      smiles: COc1cc(NC(C)CCCN)c2ncccc2c1
+      inchikey: INDBQLZJXZLFIT-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL506
+      citation: chembl_api
+    markers:
+      - gene: null
+        mutation: null
+        kind: none
+        strength: resistance_not_documented
+        citation: who_2020_table3
+        note: >-
+          WHO's Table 3 entry for primaquine is the words "Resistance not documented".
+          This is NOT the same state as "yet to be validated": no parasite resistance has
+          been reported, so there is no marker to look for, rather than a marker that has
+          not yet been found. Primaquine failure in practice is usually a HOST genetics
+          problem (CYP2D6 metaboliser status, and G6PD deficiency limiting the dose),
+          which is outside this file's scope -- see docs/MECHANISM_KB.md.
+
+  - drug_name: tafenoquine
+    drug_class: 8-aminoquinoline
+    structure:
+      smiles: COc1cc(C)c2c(Oc3cccc(C(F)(F)F)c3)c(OC)cc(NC(C)CCCN)c2n1
+      inchikey: LBHLFPGPEGDCJG-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL298470
+      citation: chembl_api
+    markers:
+      - gene: null
+        mutation: null
+        kind: none
+        strength: resistance_not_documented
+        citation: who_2020_table3
+        note: >-
+          WHO's Table 3 entry for tafenoquine is the words "Resistance not documented".
+          As for primaquine, G6PD deficiency is a host-side contraindication, not a
+          parasite resistance mechanism.
+
+  - drug_name: quinine
+    drug_class: cinchona alkaloid (aryl-amino alcohol)
+    structure:
+      smiles: C=C[C@H]1CN2CC[C@H]1C[C@H]2[C@H](O)c1ccnc2ccc(OC)cc12
+      inchikey: LOUPRKONTZGTKE-WZBLMQSHSA-N
+      source: chembl
+      accession: CHEMBL170
+      citation: chembl_api
+    markers:
+      - gene: null
+        mutation: null
+        kind: none
+        strength: yet_to_be_validated
+        citation: who_2020_table3
+        note: >-
+          WHO's Table 3 entry for quinine is the words "Yet to be validated", with no
+          gene named. Reduced quinine susceptibility is recognised, so a marker is
+          expected; none has been validated. `gene` is deliberately absent rather than
+          filled with a plausible candidate. This is the "unknown but expected" state,
+          and it must not be collapsed into primaquine's "resistance not documented".
+
+  - drug_name: pyronaridine
+    drug_class: Mannich base (benzonaphthyridine)
+    structure:
+      smiles: COc1ccc2nc3cc(Cl)ccc3c(Nc3cc(CN4CCCC4)c(O)c(CN4CCCC4)c3)c2n1
+      inchikey: DJUFPMUQJKWIJB-UHFFFAOYSA-N
+      source: chembl
+      accession: CHEMBL35228
+      citation: chembl_api
+    markers:
+      - gene: null
+        mutation: null
+        kind: none
+        strength: yet_to_be_validated
+        citation: who_2020_table3
+        note: >-
+          WHO's Table 3 entry for pyronaridine is the words "Yet to be validated", with
+          no gene named. Pyronaridine-artesunate is a WHO-recommended ACT, so this gap
+          matters.
+
+# ----------------------------------------------------------------------------------
+# Fixed-dose combinations.  A combination has no single structure, so it has no
+# reference compound; it is recorded as the set of its components, and its resistance
+# exposure is the union of theirs.  Layer 4 must take that union explicitly rather than
+# treating "sulfadoxine-pyrimethamine" as one molecule.
+# ----------------------------------------------------------------------------------
+combinations:
+  - combination_name: sulfadoxine-pyrimethamine
+    components: [sulfadoxine, pyrimethamine]
+    citation: who_2020_table3
+    note: >-
+      WHO's Table 3 treats the antifolates as two drugs with two genes: sulfadoxine ->
+      pfdhps, pyrimethamine -> pfdhfr. Clinical SP failure tracks the combined
+      pfdhfr+pfdhps haplotype, so a model must join both component drugs' markers, not
+      one of them.
+  - combination_name: atovaquone-proguanil
+    components: [atovaquone, proguanil]
+    citation: staines_2017
+    note: >-
+      Resistance in practice is driven by the atovaquone side (pfcytb codon 268);
+      proguanil's own pfdhfr markers are separately recorded.
+  - combination_name: artemether-lumefantrine
+    components: [artemether, lumefantrine]
+    citation: who_2020_table3
+    note: The most widely used ACT in Africa; artemisinin side has PfK13, partner side does not.
+  - combination_name: artesunate-amodiaquine
+    components: [artesunate, amodiaquine]
+    citation: who_2020_table3
+    note: null
+  - combination_name: dihydroartemisinin-piperaquine
+    components: [dihydroartemisinin, piperaquine]
+    citation: who_2020_table3
+    note: The only ACT whose partner drug has a WHO-tabulated marker set (pfplasmepsin2-3, pfcrt).
+  - combination_name: artesunate-mefloquine
+    components: [artesunate, mefloquine]
+    citation: who_2020_table3
+    note: null
+  - combination_name: artesunate-pyronaridine
+    components: [artesunate, pyronaridine]
+    citation: who_2020_table3
+    note: null

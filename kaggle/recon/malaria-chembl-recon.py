@@ -31,17 +31,45 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import subprocess
 import sys
 import time
 import warnings
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import requests
+
+
+def ensure(package: str, import_name: str | None = None) -> None:
+    """Install a package if the image does not already carry it.
+
+    Kaggle's Python 3.13 image dropped RDKit from the preinstalled set, and the first
+    run of this notebook died on ``import rdkit`` *after* a 697-second download had
+    already completed.  Installing up front, before any expensive work, means a missing
+    dependency costs seconds instead of a quota slot.
+    """
+    name = import_name or package.split("[", maxsplit=1)[0].split("==", maxsplit=1)[0]
+    try:
+        __import__(name)
+        return
+    except ImportError:
+        pass
+    print(f"installing {package} ...", flush=True)
+    # S603: fixed argv, no shell, and `package` comes only from the hardcoded list
+    # below -- never from the network or from user input.
+    subprocess.check_call(  # noqa: S603
+        [sys.executable, "-m", "pip", "install", "-q", "--no-input", package]
+    )
+    __import__(name)
+    print(f"  {package} ready", flush=True)
+
+
+for _pkg, _mod in [("rdkit", "rdkit"), ("pyarrow", "pyarrow"), ("scikit-learn", "sklearn")]:
+    ensure(_pkg, _mod)
 
 warnings.filterwarnings("ignore")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -60,7 +88,7 @@ TARGET_ORGANISM = "Plasmodium falciparum"
 SEED = 42
 
 RESULTS: dict[str, object] = {
-    "generated_at": datetime.now(timezone.utc).isoformat(),
+    "generated_at": datetime.now(UTC).isoformat(),
     "target_organism": TARGET_ORGANISM,
     "seed": SEED,
 }
@@ -100,14 +128,14 @@ def fetch_chembl() -> pd.DataFrame:
             try:
                 r = session.get(url, params=params, timeout=90)
                 if r.status_code in (429, 500, 502, 503, 504):
-                    time.sleep(2 ** attempt)
+                    time.sleep(2**attempt)
                     continue
                 r.raise_for_status()
                 break
             except requests.RequestException:
                 if attempt == 5:
                     raise
-                time.sleep(2 ** attempt)
+                time.sleep(2**attempt)
         payload = r.json()
         params = None
         batch = payload.get("activities", [])
@@ -133,11 +161,27 @@ def fetch_chembl() -> pd.DataFrame:
     return df
 
 
-raw = fetch_chembl()
+def load_raw() -> pd.DataFrame:
+    """Reuse an attached snapshot when one exists, otherwise download.
+
+    The ChEMBL pull takes ~700 s and is identical between runs within a release.  Once
+    the snapshot has been published as a Kaggle dataset and attached to this kernel, a
+    rerun reads it from local disk in under a second.  Re-downloading unchanged data on
+    every iteration is the single biggest waste of quota available to us.
+    """
+    for candidate in Path("/kaggle/input").glob("*/chembl_pf_raw.parquet"):
+        frame = pd.read_parquet(candidate)
+        log.info("reusing attached snapshot %s: %d rows", candidate, len(frame))
+        return frame
+    log.info("no snapshot attached; downloading from ChEMBL")
+    return fetch_chembl()
+
+
+raw = load_raw()
 raw.to_parquet(OUT / "chembl_pf_raw.parquet", index=False)
 
 RESULTS["q1_raw"] = {
-    "n_records": int(len(raw)),
+    "n_records": len(raw),
     "n_unique_molecules": int(raw["molecule_chembl_id"].nunique()),
     "n_unique_assays": int(raw["assay_chembl_id"].nunique()),
     "n_unique_targets": int(raw["target_chembl_id"].nunique()),
@@ -159,7 +203,7 @@ from rdkit.Chem.Scaffolds import MurckoScaffold  # noqa: E402
 RDLogger.DisableLog("rdApp.*")
 
 df = raw.copy()
-audit = {"rows_in": int(len(df))}
+audit = {"rows_in": len(df)}
 
 rel = df["standard_relation"].fillna("=").astype(str).str.strip()
 audit["dropped_censored"] = int(rel.isin(CENSORED).sum())
@@ -206,7 +250,7 @@ for i, s in enumerate(uniq):
         log.info("  %d/%d (%.0fs)", i, len(uniq), time.time() - t0)
 log.info("standardised %d/%d in %.0fs", len(lookup), len(uniq), time.time() - t0)
 
-parsed = df["canonical_smiles"].map(lambda s: lookup.get(s))
+parsed = df["canonical_smiles"].map(lookup.get)
 audit["dropped_unparseable"] = int(parsed.isna().sum())
 df = df[parsed.notna()]
 parsed = parsed[parsed.notna()]
@@ -226,13 +270,15 @@ g["std"] = g["std"].fillna(0.0)
 g["spread"] = g["max"] - g["min"]
 rep = g[g["count"] > 1]
 RESULTS["q3_replicate_noise"] = {
-    "n_molecules_total": int(len(g)),
-    "n_molecules_with_replicates": int(len(rep)),
+    "n_molecules_total": len(g),
+    "n_molecules_with_replicates": len(rep),
     "replicate_fraction": float(len(rep) / max(len(g), 1)),
     "median_spread_log_units": float(rep["spread"].median()) if len(rep) else 0.0,
     "mean_spread_log_units": float(rep["spread"].mean()) if len(rep) else 0.0,
     "p90_spread_log_units": float(rep["spread"].quantile(0.90)) if len(rep) else 0.0,
-    "frac_replicates_disagreeing_gt_1_log": float((rep["spread"] > 1.0).mean()) if len(rep) else 0.0,
+    "frac_replicates_disagreeing_gt_1_log": (
+        float((rep["spread"] > 1.0).mean()) if len(rep) else 0.0
+    ),
     "pooled_sd_log_units": float(np.sqrt((rep["std"] ** 2).mean())) if len(rep) else 0.0,
 }
 log.info("Q3: %s", RESULTS["q3_replicate_noise"])
@@ -264,7 +310,7 @@ clean = (
 clean["pchembl"] = keep["mean"].to_numpy()
 clean["n_meas"] = keep["count"].astype(int).to_numpy()
 clean["pchembl_sd"] = keep["std"].to_numpy()
-audit["rows_out"] = int(len(clean))
+audit["rows_out"] = len(clean)
 audit["retention_rate"] = float(len(clean) / max(audit["rows_in"], 1))
 RESULTS["q2_cleaning_audit"] = audit
 log.info("Q2 audit: %s", audit)
@@ -298,7 +344,7 @@ n = len(clean)
 cum = scaf_counts.cumsum() / n
 RESULTS["q4_scaffolds"] = {
     "n_molecules": int(n),
-    "n_scaffolds": int(len(scaf_counts)),
+    "n_scaffolds": len(scaf_counts),
     "molecules_per_scaffold_mean": float(n / max(len(scaf_counts), 1)),
     "largest_scaffold_size": int(scaf_counts.iloc[0]) if len(scaf_counts) else 0,
     "largest_scaffold_share": float(scaf_counts.iloc[0] / n) if len(scaf_counts) else 0.0,
@@ -306,16 +352,18 @@ RESULTS["q4_scaffolds"] = {
     "acyclic_fraction": float((clean["scaffold"] == "").mean()),
     "n_scaffolds_covering_50pct": int((cum <= 0.50).sum() + 1),
     "n_scaffolds_covering_80pct": int((cum <= 0.80).sum() + 1),
-    "gini": float(
-        1
-        - 2
-        * np.trapezoid(
-            np.cumsum(np.sort(scaf_counts.to_numpy())) / scaf_counts.sum(),
-            dx=1 / len(scaf_counts),
+    "gini": (
+        float(
+            1
+            - 2
+            * np.trapezoid(
+                np.cumsum(np.sort(scaf_counts.to_numpy())) / scaf_counts.sum(),
+                dx=1 / len(scaf_counts),
+            )
         )
-    )
-    if len(scaf_counts) > 1
-    else 0.0,
+        if len(scaf_counts) > 1
+        else 0.0
+    ),
 }
 log.info("Q4: %s", RESULTS["q4_scaffolds"])
 scaf_counts.head(50).to_csv(OUT / "top_scaffolds.csv")
@@ -325,13 +373,17 @@ scaf_counts.head(50).to_csv(OUT / "top_scaffolds.csv")
 # Q5 — Assay heterogeneity (confounding check)
 # ======================================================================================
 assay_stats = (
-    df.groupby("assay_chembl_id")["pchembl_value"].agg(["count", "mean", "std"]).sort_values("count", ascending=False)
+    df.groupby("assay_chembl_id")["pchembl_value"]
+    .agg(["count", "mean", "std"])
+    .sort_values("count", ascending=False)
 )
 big = assay_stats[assay_stats["count"] >= 50]
 RESULTS["q5_assay_heterogeneity"] = {
-    "n_assays": int(len(assay_stats)),
-    "n_assays_ge_50_records": int(len(big)),
-    "largest_assay_share": float(assay_stats["count"].iloc[0] / len(df)) if len(assay_stats) else 0.0,
+    "n_assays": len(assay_stats),
+    "n_assays_ge_50_records": len(big),
+    "largest_assay_share": (
+        float(assay_stats["count"].iloc[0] / len(df)) if len(assay_stats) else 0.0
+    ),
     "between_assay_mean_sd": float(big["mean"].std()) if len(big) > 1 else 0.0,
     "within_assay_mean_sd": float(big["std"].mean()) if len(big) else 0.0,
 }
@@ -408,7 +460,7 @@ MODELS = {
 }
 
 bench = []
-for split_name, (tr, va, te) in {
+for split_name, (tr, _va, te) in {
     "random": random_split_idx(len(clean)),
     "scaffold": scaffold_split_idx(clean["scaffold"].tolist()),
 }.items():
@@ -423,9 +475,13 @@ for split_name, (tr, va, te) in {
                 "split": split_name,
                 "model": mname,
                 "roc_auc": float(roc_auc_score(y[te], p)) if len(set(y[te])) > 1 else float("nan"),
-                "pr_auc": float(average_precision_score(y[te], p)) if len(set(y[te])) > 1 else float("nan"),
-                "n_train": int(len(tr)),
-                "n_test": int(len(te)),
+                "pr_auc": (
+                    float(average_precision_score(y[te], p))
+                    if len(set(y[te])) > 1
+                    else float("nan")
+                ),
+                "n_train": len(tr),
+                "n_test": len(te),
                 "test_positive_rate": float(y[te].mean()),
                 "train_positive_rate": float(y[tr].mean()),
                 "scaffold_overlap": int(overlap),
