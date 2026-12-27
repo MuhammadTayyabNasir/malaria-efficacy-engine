@@ -34,6 +34,34 @@ Import the GitHub repository, set `sonar.projectKey` and replace `REPLACE_ME` wi
 
 The free OSS plan applies to public repositories. Sonar also lists a separate Free plan with limited private analysis. Use Community Build for this private FYP repository if the team wants to keep analysis and reports local or the hosted plan is unsuitable. [SonarQube Cloud plans](https://docs.sonarsource.com/sonarqube-cloud/administering-sonarcloud/managing-subscription/subscription-plans)
 
+### Where the gate runs, and where it cannot
+
+Sonar runs on **pull requests, and on pushes to `main`**. It is skipped, with a notice
+naming the reason, on a push to any other branch.
+
+This is not a preference. SonarCloud bills *branch* analysis separately from *pull-request*
+analysis, and this organization's plan carries only the latter, so a push to `develop`
+answers
+
+```
+ERROR Failed to get Quality Gate status - Organization is not allowed to access data
+from non main branches.
+```
+
+and exits 3. That is a billing answer, not a finding. Until 27 December it turned **every
+merge into `develop` red** — three in a row on 26 and 27 December — while every
+`pull_request` run over the same code passed. A red check that cannot be made green trains
+people to stop reading red checks, which costs more than the check was worth.
+
+Nothing is given up. The pull request is where the gate earns its keep, because it reads
+the diff: coverage, duplication and new issues are measured **on new code**, which is the
+measurement that caught the 77 % coverage on PR #3. Pushes to `main` still get a full
+branch analysis, since `main` is the branch the plan covers.
+
+The decision lives in the `sonar_config` job rather than in the `sonar` job's `if`, so that
+a skip always states which of the two reasons applied. A gate that stops guarding without
+saying so is the failure this arrangement is meant to avoid.
+
 ### Local SonarQube Community Build
 
 ```sh

@@ -198,10 +198,26 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
+          # Two reasons to skip, and each says which one it was. A silent skip is how a
+          # quality gate quietly stops guarding anything.
           if [[ -z "$SONAR_TOKEN" ]]; then
             echo 'enabled=false' >> "$GITHUB_OUTPUT"
             echo '::notice title=Sonar analysis skipped::Analysis was skipped because the SONAR_TOKEN secret is not configured for this run.'
             echo 'Sonar analysis was skipped because the `SONAR_TOKEN` secret is not configured for this run.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$GITHUB_EVENT_NAME" != "pull_request" && "$GITHUB_REF_NAME" != "main" ]]; then
+            # SonarCloud bills branch analysis separately from pull-request analysis, and
+            # this organization's plan carries only the latter: a push to any branch but
+            # main answers "Organization is not allowed to access data from non main
+            # branches" and exits 3. That is a billing answer, not a finding, and it had
+            # turned every merge into develop red -- three in a row on 26 and 27 December,
+            # while every pull_request run on the same code passed. A red check that cannot
+            # go green teaches people to ignore red checks, which is worse than no check.
+            #
+            # Pull requests are where the gate actually earns its keep: it reads the diff,
+            # so coverage and duplication are measured on new code. Nothing is lost here.
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            echo "::notice title=Sonar analysis skipped::Analysis was skipped because branch analysis of $GITHUB_REF_NAME is not included in this organization's SonarCloud plan. Pull requests into this branch are analysed."
+            echo "Sonar analysis was skipped because branch analysis of \`$GITHUB_REF_NAME\` is not included in this organization's SonarCloud plan. Pull requests into this branch are analysed." >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'enabled=true' >> "$GITHUB_OUTPUT"
           fi
