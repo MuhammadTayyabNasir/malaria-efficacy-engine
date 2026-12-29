@@ -28,8 +28,10 @@ simplified polygon.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import warnings
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus
@@ -38,6 +40,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from numpy.typing import NDArray
 
 from dse.ingest.environment import (
     LATITUDE_MAX,
@@ -60,6 +63,7 @@ from dse.ingest.geography import (
     interior_point,
     load_region_geography,
     load_region_points,
+    payload_record,
     points_for,
     points_in_polygons,
     points_in_ring,
@@ -864,6 +868,67 @@ def test_a_ring_centroid_always_lies_inside_its_own_bounding_box(
     assert ring[:, 1].min() - 1e-9 <= centre_lat <= ring[:, 1].max() + 1e-9
 
 
+#: A ring whose planar area is **exactly** zero with a numerator that is **not**: the
+#: vertices cross, so the two lobes cancel.  It is the second of the two ways the division
+#: can be reached with a zero denominator, and the one that yields an infinity rather than
+#: a nan -- numerator -1.0, so ``-inf``.  Both have to land on the fallback, because an
+#: infinity passes any bounding-box comparison written with ``<=``.
+SELF_CROSSING_RING = np.asarray([[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])
+
+#: Three distinct collinear points: area exactly zero and numerator exactly zero, so the
+#: division yields a nan.  The first of the two ways in.
+COLLINEAR_RING = np.asarray([[0.0, 0.0], [1.0, 1.0], [3.0, 3.0], [0.0, 0.0]])
+
+
+@pytest.mark.parametrize(
+    ("name", "ring"),
+    [
+        ("self-crossing, divides to -inf", SELF_CROSSING_RING),
+        ("collinear, divides to nan", COLLINEAR_RING),
+    ],
+)
+def test_a_zero_denominator_lands_on_the_fallback_however_it_divides(
+    name: str, ring: NDArray[np.float64]
+) -> None:
+    """There is no ``area == 0.0`` guard any more, so these two paths are live.
+
+    Removing that guard was the right call -- over the 9 626 rings of the fetched payload,
+    36 reach this division with an exactly-zero area and removing the guard changed the
+    result for none of them -- but "unreachable in effect" is a claim worth pinning down,
+    since it is now the only thing standing between a zero denominator and a published
+    coordinate.
+
+    Measured while writing this: deleting the ``isfinite`` check does **not** make this
+    test fail, because the bounding-box test is two-sided.  ``-inf`` fails ``low <= centre``
+    rather than passing ``centre <= high``; ``+inf`` fails the upper bound; and every
+    comparison against nan is false.  So the two checks are mutually redundant, and the
+    finiteness check is kept for saying plainly what it means, not because the box needs
+    it.  That is worth knowing rather than assuming, which is why it is written down here:
+    a future simplification that keeps only ``isfinite`` and drops the box would be a
+    serious regression -- the box is what catches the 17 real offenders, and none of those
+    is infinite.
+    """
+    centre_lon, centre_lat, area = ring_centroid(ring)
+    assert area == 0.0, name
+    assert math.isfinite(centre_lon) and math.isfinite(centre_lat), name
+    assert ring[:, 0].min() <= centre_lon <= ring[:, 0].max(), name
+    assert ring[:, 1].min() <= centre_lat <= ring[:, 1].max(), name
+
+
+def test_a_degenerate_ring_lets_no_numpy_warning_escape() -> None:
+    """Dividing by zero is now a documented code path, so it must be silent.
+
+    ``pyproject.toml`` only turns ``DeprecationWarning`` from ``dse.*`` into an error, so a
+    stray ``RuntimeWarning`` would not fail the suite -- it would just print, on a path the
+    tests above exercise on purpose, and teach a reader to ignore numpy warnings from this
+    module.  This test is the reason the division is wrapped in ``np.errstate``.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        for ring in (SELF_CROSSING_RING, COLLINEAR_RING, DEGENERATE_SLIVER_MMR):
+            ring_centroid(ring)
+
+
 def test_the_centroid_of_a_square_is_its_middle() -> None:
     cx, cy, area = ring_centroid(UNIT_SQUARE)
     assert (round(cx, 9), round(cy, 9)) == (0.5, 0.5)
@@ -920,6 +985,44 @@ def test_the_digest_a_reviewer_can_recompute_is_published_and_is_not_the_other_o
     assert block["content_sha256"] != block["payload_sha256"]
     assert "timeStamp" in block["content_sha256_recipe"]
     assert "cannot be reproduced" in block["payload_sha256_note"]
+
+
+def test_the_recorded_size_counts_the_same_bytes_the_digest_hashes() -> None:
+    """``payload_bytes`` and ``payload_sha256`` have to describe one object, or neither helps.
+
+    They did not.  ``payload_bytes`` was ``len(json.dumps(payload))`` -- a *re-serialisation*
+    with Python's default ``", "`` separators -- while the digest was over the bytes that
+    arrived.  On the cached payload that is 41 052 731 against 36 968 658 on disk: a reviewer
+    checking the download finds a 36.97 MB file whose digest matches and whose recorded size
+    is 4 MB larger, and cannot tell which field to believe.
+
+    The fixture below is the defect in miniature.  Its literal bytes are compact; a
+    re-serialisation inflates them, exactly as it inflated the real payload, so a
+    ``payload_record`` that measured the parsed object instead of ``raw`` fails here.
+    """
+    raw = b'{"type":"FeatureCollection","features":[{"a":1,"b":2}],"timeStamp":"2026-01-01"}'
+    inflated = json.dumps(json.loads(raw))
+    assert len(inflated) > len(raw), "fixture must actually be inflated by re-serialisation"
+
+    record = payload_record(raw)
+    assert record["payload_bytes"] == len(raw)
+    assert record["payload_sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+def test_the_content_digest_ignores_the_clock_and_nothing_else() -> None:
+    """Two responses differing only in ``timeStamp`` must agree; differing in data must not.
+
+    The first half is what makes the digest recomputable.  The second half is what stops it
+    becoming useless: a digest that ignored too much would agree with everything, which is
+    the failure mode of hashing a summary instead of the content.
+    """
+    base = b'{"type":"FeatureCollection","features":[{"a":1}],"timeStamp":"2026-01-01T00:00:00Z"}'
+    later = b'{"type":"FeatureCollection","features":[{"a":1}],"timeStamp":"2026-12-29T11:38:40Z"}'
+    moved = b'{"type":"FeatureCollection","features":[{"a":2}],"timeStamp":"2026-01-01T00:00:00Z"}'
+
+    assert payload_record(base)["payload_sha256"] != payload_record(later)["payload_sha256"]
+    assert payload_record(base)["content_sha256"] == payload_record(later)["content_sha256"]
+    assert payload_record(base)["content_sha256"] != payload_record(moved)["content_sha256"]
 
 
 def test_each_country_carries_the_authority_its_boundary_came_from(

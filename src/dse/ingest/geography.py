@@ -73,6 +73,7 @@ here: nothing silently rewrites a region code.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -156,6 +157,55 @@ def _closed(ring: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.vstack([ring, ring[:1]])
 
 
+def payload_record(raw: bytes) -> dict[str, Any]:
+    """Everything provenance says about the response, all of it measured on ``raw``.
+
+    This exists as one function taking one ``bytes`` because the two fields disagreed when
+    it did not.  ``payload_bytes`` used to be ``len(json.dumps(payload))`` -- the length of
+    a *re-serialisation* with Python's default ``", "`` separators -- while
+    ``payload_sha256`` was the digest of the bytes that actually arrived.  Measured on the
+    cached payload: 36 968 658 bytes on disk, 36 968 674 re-serialised compactly, and
+    **41 052 731** re-serialised the way the field was computed, which is the number that
+    was published.  A reviewer checking the download would have found a 36.97 MB file whose
+    digest matched and whose recorded size was 4 MB larger.
+
+    That is the same defect as the one ``content_sha256`` exists to fix, reached twice: a
+    provenance field that does not describe what its name claims.  Taking ``raw`` and
+    nothing else makes it structurally impossible for the size and the digest to be
+    measured on different objects.
+
+    Two digests are published because only one of them can be rechecked.  GeoServer stamps
+    ``"timeStamp":"2026-12-29T11:38:40.094Z"`` into every response, so two fetches of
+    unchanged boundaries hash differently -- measured 94 minutes apart, ``3d5653c3...`` and
+    ``765e4f37...``, against a ``content_sha256`` of ``e11e53dc...`` both times and not one
+    of the 394 points moved.  ``payload_sha256`` records what arrived; ``content_sha256``,
+    over the response with ``timeStamp`` dropped and keys sorted, answers "have the
+    boundaries moved", which is the question the field is there for.
+
+    The timestamp is 24 characters wide, so it is also why the old ``payload_bytes`` looked
+    stable across fetches: a fixed-width field cannot change a length.  That agreement was
+    an artefact of the bug, not evidence of anything.
+    """
+    payload = json.loads(raw)
+    stable = {k: v for k, v in payload.items() if k != "timeStamp"}
+    canonical = json.dumps(stable, sort_keys=True, separators=(",", ":"))
+    return {
+        "payload_sha256": hashlib.sha256(raw).hexdigest(),
+        "payload_sha256_note": (
+            "SHA-256 of the literal response, the same bytes payload_bytes counts. "
+            "GeoServer stamps its own clock into every answer, so this records a download "
+            "and cannot be reproduced; use content_sha256 to check whether the boundaries "
+            "themselves moved."
+        ),
+        "content_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "content_sha256_recipe": (
+            "sha256 of json.dumps({k: v for k, v in response.items() if k != 'timeStamp'}, "
+            'sort_keys=True, separators=(",", ":")).encode("utf-8")'
+        ),
+        "payload_bytes": len(raw),
+    }
+
+
 def ring_area_steradians(ring: NDArray[np.float64]) -> float:
     """Signed spherical area of a ring of ``(lon, lat)`` degrees, in steradians.
 
@@ -218,7 +268,12 @@ def ring_centroid(ring: NDArray[np.float64]) -> tuple[float, float, float]:
     because a threshold right for Sao Tome at 1 013 km2 is not right for the DRC.
 
     When the result is unusable the vertex mean is returned, which is always inside the
-    convex hull -- the same fallback the exact-zero branch already took.
+    convex hull -- the same fallback the exact-zero branch used to take.
+
+    There is deliberately **no** guard on ``area`` left in front of the division: the
+    validity check subsumes it, as the comment on the division records with the
+    measurement.  A float equality that decides nothing is worse than no equality at all,
+    because it reads as though the scale question had been answered.
     """
     closed = _closed(np.asarray(ring, dtype=np.float64))
     x, y = closed[:, 0], closed[:, 1]
@@ -232,11 +287,21 @@ def ring_centroid(ring: NDArray[np.float64]) -> tuple[float, float, float]:
 
     # Always inside the convex hull, so it is a safe answer whenever the real one is not.
     fallback = (float(x[:-1].mean()), float(y[:-1].mean()), area)
-    if area == 0.0:
-        return fallback
 
-    centre_x = float(((local_x[:-1] + local_x[1:]) * cross).sum() / (6.0 * area)) + origin_x
-    centre_y = float(((local_y[:-1] + local_y[1:]) * cross).sum() / (6.0 * area)) + origin_y
+    # No guard on ``area`` before this division, by measurement rather than by nerve.  An
+    # exactly-zero area divides to nan when the numerator is zero too and to +-inf when it
+    # is not -- both exist among real rings: a collinear sliver gives the first and a
+    # self-crossing figure-eight ring gives the second, numerator -1.0 -> -inf.  The
+    # numerator is always a ``numpy.float64``, never a Python float, so the division
+    # yields a value and cannot raise ``ZeroDivisionError``.  ``isfinite`` rejects nan and
+    # both infinities alike and returns this same fallback, so an ``area == 0.0`` guard in
+    # front of it is unreachable in effect: over the 9 626 rings of the fetched admin-0
+    # payload, 36 take that path and removing the guard changes the result for none of
+    # them.  An exact float equality that decides nothing is worse than none, because it
+    # reads as though the scale question had been answered somewhere.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        centre_x = float(((local_x[:-1] + local_x[1:]) * cross).sum() / (6.0 * area)) + origin_x
+        centre_y = float(((local_y[:-1] + local_y[1:]) * cross).sum() / (6.0 * area)) + origin_y
     if not (math.isfinite(centre_x) and math.isfinite(centre_y)):
         return fallback
 
@@ -593,6 +658,7 @@ __all__ = [
     "interior_point",
     "load_region_geography",
     "load_region_points",
+    "payload_record",
     "points_for",
     "points_in_polygons",
     "points_in_ring",

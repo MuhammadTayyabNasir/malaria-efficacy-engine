@@ -693,8 +693,8 @@ shrinks the spurious area to `-7.110841592199851e-19`, **159 878× smaller**, bu
 offenders **4 have an exactly-zero true area and 13 are real but tiny**, so translation
 alone does not make the guard correct — it only shrinks the garbage denominator.
 
-The replacement is a **validity check, not a tolerance**: translate to a local origin, keep
-the exact-zero branch, then accept the computed centroid only if it is finite *and* inside
+The replacement is a **validity check, not a tolerance**: translate to a local origin, then
+accept the computed centroid only if it is finite *and* inside
 the ring's own bounding box, with slack expressed as a fraction of that ring's own extent.
 This needs no epsilon on an area in square degrees to be defended — a threshold right for
 São Tomé at 1 013 km² is not obviously right for the DRC — because the area centroid of a
@@ -712,8 +712,26 @@ the vertex mean rounds a few ULPs outside a box of no height.
 zero-area sliver, because it takes longitude *differences* before multiplying and is
 therefore well-conditioned. This matters because the published `area_km2` uses it.
 
-Five tests were added, and all five were shown failing against the pre-fix guard before the
-fix was restored. Two use rings quoted verbatim from the payload rather than constructed:
+The exact-zero branch itself is gone, and that took a second pass: the first fix kept
+`if area == 0.0: return fallback` in front of the division, and the gate flagged it again on
+the same rule. It was redundant, which I checked rather than assumed. An exactly-zero area
+divides to nan when the numerator is zero and to ±inf when it is not, and **both occur** — a
+collinear sliver gives the first, a self-crossing figure-eight ring gives the second with
+numerator −1.0 → −inf. The numerator is always a `numpy.float64`, never a Python float, so
+the division yields a value and cannot raise `ZeroDivisionError`. Over the 9 626 rings, 36
+reach that division with an exactly-zero area and removing the guard changes the result for
+**none** of them. An exact float equality that decides nothing is worse than none, because
+it reads as though the scale question had been answered somewhere.
+
+One claim I made while writing those tests was wrong and is corrected here: the finiteness
+check is **not** what stops an infinity being published. The bounding-box test is two-sided,
+so `-inf` fails `low <= centre` rather than passing `centre <= high`, `+inf` fails the upper
+bound, and every comparison against nan is false. Deleting `isfinite` does not make any test
+fail. It is kept for saying plainly what it means, not because the box needs it — and the
+box, not `isfinite`, is what catches the 17 real offenders, none of which is infinite.
+
+Eight tests were added in all, and every one was shown failing against the code it guards
+before the fix was restored. Two use rings quoted verbatim from the payload rather than constructed:
 a 4-vertex Myanmar sliver 33 m across whose naive centroid is (65.48, 6.70), and the
 47-vertex Bangladeshi sandbar whose naive centroid reports latitude 330. A Hypothesis
 property asserts the convex-hull invariant over rings generated small and far from the
@@ -734,9 +752,17 @@ measurement recorded beside it.
 
 ### 3. `payload_sha256` could never be checked
 
-Also found by rebuilding. Two GetFeature requests 94 minutes apart returned byte counts
-identical to the digit and geometry equal feature for feature, yet different digests:
-`3d5653c3…` and `765e4f37…`. GeoServer stamps `"timeStamp":"2026-12-29T11:38:40.094Z"`
+Also found by rebuilding. Two GetFeature requests 94 minutes apart returned geometry equal
+feature for feature and identical `content_sha256`, yet different literal digests:
+`3d5653c3…` and `765e4f37…`.
+
+> **Correction.** An earlier version of this section offered "byte counts identical to the
+> digit" as part of the evidence. That was circular: the byte count was computed by the
+> broken `payload_bytes` described in §4 below, and because GeoServer's `timeStamp` is a
+> fixed-width 24 characters, that figure *cannot* change whatever the response contains.
+> The agreement was an artefact of the second bug, not evidence about the first. The
+> conclusion stands on the digests and the unchanged geometry, which were measured
+> independently. GeoServer stamps `"timeStamp":"2026-12-29T11:38:40.094Z"`
 into every response, 24 characters wide, so the length never moves and the digest always
 does.
 
@@ -748,8 +774,35 @@ the response with `timeStamp` dropped and keys sorted, together with the recipe 
 recompute it. Measured across those same two fetches, `content_sha256` was
 `e11e53dcb22265fc3c2993d6122160c2ec28b0eafe9fc89c4a1747529e2b4775` both times.
 
-**One inaccuracy is recorded and deliberately not fixed:** `payload_bytes` is
-`len(json.dumps(payload))` — 41 052 731 — which is the re-serialised length, not the 36 968 658
-bytes the server actually sent. The field is a size hint, nothing downstream reads it, and
-threading the wire length through `fetch_admin0` for a cosmetic label is not worth another
-signature change in a fix for an unrelated finding.
+### 4. `payload_bytes` did not count the payload — the same defect, reached twice
+
+I first recorded this as cosmetic and left it. That was wrong, and a review of this branch
+was right to press it. `payload_bytes` was `len(json.dumps(payload))`: the length of a
+*re-serialisation* with Python's default `", "` separators, not the size of anything that
+was ever transmitted. Measured three ways on the cached payload:
+
+| | bytes |
+|---|---|
+| literal response on disk — the bytes `payload_sha256` hashes | 36 968 658 |
+| re-serialised compactly | 36 968 674 |
+| **re-serialised as the field computed it — what was published** | **41 052 731** |
+
+It is not cosmetic because of what it sits next to. `payload_sha256` *is* the digest of the
+literal bytes, so the two fields described different objects: a reviewer checking the
+download finds a 36.97 MB file whose digest matches and whose recorded size is 4 MB larger,
+and has no way to tell which field to trust. That is precisely the defect `content_sha256`
+exists to fix — a provenance field that does not describe what its name claims — and I had
+just finished diagnosing it one field to the left without recognising it one field to the
+right.
+
+The fix is structural rather than a corrected expression. All three fields now come from a
+single `payload_record(raw: bytes)` in `src/dse/ingest/geography.py`, which takes the
+response bytes and nothing else, so the size and the digest cannot be measured on different
+objects. Putting it in the library rather than the build script also brings it under
+`mypy --strict`, `bandit` and the data-flow check, and lets the tests import it normally.
+The published `payload_bytes` is now 36 968 658, equal to the cached file to the digit.
+
+Two tests cover it, both shown failing against the previous code: one asserts the recorded
+size counts the same bytes the digest hashes, using a fixture whose re-serialisation is
+longer than its literal form; the other asserts the content digest ignores `timeStamp` *and
+nothing else*, since a digest that ignored too much would agree with everything.

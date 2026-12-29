@@ -17,7 +17,6 @@ countries the test actually draws arms from and no others.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import logging
 import pathlib
@@ -47,6 +46,7 @@ from dse.ingest.geography import (
     farthest_point_sample,
     grid_cells_in_polygons,
     interior_point,
+    payload_record,
     points_in_polygons,
     ring_area_steradians,
     ring_centroid,
@@ -163,7 +163,7 @@ def backtest_region_codes() -> tuple[list[str], dict[str, Any]]:
 
 def fetch_admin0(
     codes: Sequence[str], cache: pathlib.Path | None
-) -> tuple[dict[str, Any], str, str, str]:
+) -> tuple[dict[str, Any], str, dict[str, Any]]:
     """GeoJSON for the given alpha-2 codes, with the request URL and the payload digest."""
     quoted = ",".join(f"'{c}'" for c in sorted(codes))
     params = {
@@ -196,32 +196,10 @@ def fetch_admin0(
         if cache is not None:
             cache.parent.mkdir(parents=True, exist_ok=True)
             cache.write_bytes(raw)
-    digest = hashlib.sha256(raw).hexdigest()
     payload = json.loads(raw)
     if not isinstance(payload, dict) or "features" not in payload:
         raise SystemExit("WFS answered with something that is not a FeatureCollection")
-    return payload, url, digest, content_digest(payload)
-
-
-def content_digest(payload: dict[str, Any]) -> str:
-    """SHA-256 of the payload with the server's own clock removed, so it is reproducible.
-
-    Measured, not assumed: two GetFeature requests 51 minutes apart on 29 December 2026
-    returned byte counts that were identical to the digit (36 968 658) and geometry that
-    compared equal feature for feature, yet different SHA-256 digests --
-    ``c8089ca0...`` and ``ec5ee5e9...``.  GeoServer stamps
-    ``"timeStamp":"2026-12-29T10:04:03.526Z"`` into each response, 24 characters wide, so
-    the length never moves and the digest always does.
-
-    That makes a digest of the literal bytes a record of a download rather than a check on
-    a source: a reviewer who re-fetches cannot tell "the boundaries changed" from "the
-    clock advanced", which is the one question the field exists to answer.  So both are
-    published.  ``payload_sha256`` says what arrived; this one is over the response with
-    ``timeStamp`` dropped and the keys sorted, and is the one that can be recomputed.
-    """
-    stable = {k: v for k, v in payload.items() if k != "timeStamp"}
-    canonical = json.dumps(stable, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return payload, url, payload_record(raw)
 
 
 def polygons_of(feature: dict[str, Any]) -> list[list[np.ndarray]]:
@@ -505,7 +483,7 @@ def main() -> int:
             )
     print(f"  union: {' '.join(codes)}")
 
-    payload, url, digest, stable_digest = fetch_admin0(codes, args.cache)
+    payload, url, record = fetch_admin0(codes, args.cache)
     features = {str(f["properties"]["iso2"]): f for f in payload["features"]}
     missing = [c for c in codes if c not in features]
     if missing:
@@ -533,18 +511,7 @@ def main() -> int:
             "source": "Malaria Atlas Project GeoServer, open WFS, no account and no terms accepted",
             "layer": MAP_ADMIN0_LAYER,
             "request_url": url,
-            "payload_sha256": digest,
-            "payload_sha256_note": (
-                "SHA-256 of the literal response. GeoServer stamps its own clock into every "
-                "answer, so this records a download and cannot be reproduced; use "
-                "content_sha256 to check whether the boundaries themselves moved."
-            ),
-            "content_sha256": stable_digest,
-            "content_sha256_recipe": (
-                "sha256 of json.dumps({k: v for k, v in response.items() if k != 'timeStamp'}, "
-                'sort_keys=True, separators=(",", ":")).encode("utf-8")'
-            ),
-            "payload_bytes": len(json.dumps(payload)),
+            **record,
             "feature_count": len(payload["features"]),
             "derivation": (
                 "Sample points are the centres of POWER grid cells "
@@ -587,8 +554,8 @@ def main() -> int:
                 "simplification": "Ramer-Douglas-Peucker on each ring, planar in degrees",
                 "source_layer": MAP_ADMIN0_LAYER,
                 "source_request_url": url,
-                "source_payload_sha256": digest,
-                "source_content_sha256": stable_digest,
+                "source_payload_sha256": record["payload_sha256"],
+                "source_content_sha256": record["content_sha256"],
                 "vertices": vertices,
                 "boundaries": boundaries,
             },

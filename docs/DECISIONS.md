@@ -1369,8 +1369,28 @@ that has only ever been run with arguments has never been tested.
   constructed. The suite is 1 273 passed / 3 skipped / 2 xfailed at 91.85 %.
 - The rebuilt mapping is identical to the committed one in every published field. The fix
   changed no coordinate; that was predicted from the weights and then verified.
-- `payload_bytes` is known to report the re-serialised length rather than the wire length.
-  Recorded, not fixed: nothing reads it, and the fix is another signature change.
+- `payload_bytes` reported the re-serialised length (41 052 731) rather than the wire
+  length (36 968 658). I first recorded this as cosmetic and left it; that judgement was
+  wrong and a review of the branch was right to press it. It sits immediately beside
+  `payload_sha256`, which *is* the digest of the literal bytes, so the two fields described
+  different objects and a reviewer had no way to tell which to trust — the same defect as
+  the one above, one field to the left, which I had just diagnosed without recognising.
+  Fixed structurally: `payload_record(raw: bytes)` in `src/dse/ingest/geography.py` derives
+  the size and both digests from one `bytes` object, so they cannot disagree. It lives in
+  the library rather than the build script so that `mypy --strict`, `bandit` and the
+  data-flow check cover it and the tests can import it.
+- The exact-zero guard is **gone**, not merely bypassed. Keeping `if area == 0.0` in front
+  of the division was the first attempt and the gate flagged it again on the same rule,
+  correctly: an exactly-zero area divides to nan with a zero numerator and to ±inf without
+  one — both occur among real rings — the numerator is always a `numpy.float64` so nothing
+  raises, and over the 9 626 rings the 36 that reach that division are unaffected by the
+  guard's removal. A float equality that decides nothing is worse than none, because it
+  reads as though the scale question had been answered.
+- One claim made in passing was wrong and is corrected in `ENVIRONMENTAL_DATA.md`: the
+  finiteness check is redundant with the bounding box, which is two-sided and rejects
+  ±inf and nan on its own. Deleting `isfinite` fails no test. The box is the load-bearing
+  check; `isfinite` is kept for clarity. Worth recording because the opposite
+  simplification — keeping `isfinite` and dropping the box — would be a serious regression.
 - **The same pattern exists elsewhere and is recorded here as a follow-up, not fixed.**
   Grepping for exact float-zero comparisons in front of a division found three that guard a
   *p-value*: `evaluation/statistics.py:204` and `:344`, and `eval/metrics.py:528`, each
