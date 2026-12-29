@@ -12,7 +12,7 @@ Every figure below came from a command run against `data/who/`. Nothing here is 
 Take a place and a date where WHO recorded what actually happened. Hide that outcome. Give
 the framework only what was knowable **before** it. Ask: will this drug work here? Compare.
 
-> **Corrected after review, 29 December 2026.** For PR #8 and PR #12 that second sentence
+> **Corrected after review, 29 December 2026.** From PR #8 until this correction, that second sentence
 > was **not true of the code**. `_mutant_mass` averaged molecular-marker surveys over each
 > clinical arm's **own span** — every surveyed year from `year_start` to `year_end`
 > inclusive — so an arm that ran 2020–2022 was scored against the 2020, 2021 and 2022
