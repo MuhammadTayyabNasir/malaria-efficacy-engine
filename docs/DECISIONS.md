@@ -1226,3 +1226,102 @@ drug's marker answers for another's with nothing raised anywhere.
 - A new Layer 3 source declares its measured kinds in the same shape or it is not joined.
 - Refusals are printed, with WHO's own reason, rather than being a silent empty result. "No
   readable marker" is an output of this framework, not a failure of it.
+
+## D-30 — Sampling geography is derived from fetched polygons, refuses what it cannot defend, and says what averaging costs
+
+**Date:** 2026-12-29
+**Status:** accepted
+
+### The decision
+
+`src/dse/ingest/environment.py` requires the caller to supply sampling points per region and
+refuses unknown region codes. That requirement stands. What is added is the mapping it was
+waiting for, and three rules about how a coordinate may get into this repository:
+
+1. **Every coordinate is derived from a polygon that was fetched, and the request is
+   recorded.** `data/geography/region_sampling_points.json` carries the WFS request URL, the
+   SHA-256 of the 36 968 658-byte payload, the feature count and the derivation rule in
+   words. No coordinate is written by hand, from memory, or from a model's recollection of
+   where a country is. `src/dse/ingest/geography.py` loads it and nothing else.
+2. **The primitive is a POWER grid cell the polygon contains, never a centroid.** POWER
+   resolves any request to its own 0.5° × 0.625° cell, so the sample is snapped to that
+   lattice; a finer coordinate would claim precision the source does not have. Where no
+   cell centre falls inside a country at all — Comoros, São Tomé and Príncipe — the point is
+   an interior node found on a finer lattice over the polygon's own bounding box, and it is
+   flagged as sub-cell, not quietly substituted.
+3. **A region that cannot have a defensible geography is refused, as data, with its
+   reason.** `GLOBAL` and the six WHO region codes get no points.
+   `geography.points_for("GLOBAL")` raises `NonCountryRegionError` — a subclass of the
+   existing `UnknownRegionError` — carrying the reason.
+
+Eight points per country, chosen by deterministic farthest-point sampling from the
+in-country cells. 52 countries, 394 points, both ISO3 and alpha-2 keys from one polygon
+each.
+
+### Why
+
+**The centroid is wrong, and measurably so.** For **6 of the 52** countries the Layer 3
+back-test draws arms from — Comoros, Indonesia, the Philippines, Solomon Islands, Somalia,
+São Tomé and Príncipe — the area centroid falls **outside its own country**. Five are
+archipelagos whose centre of area is open sea; Somalia is a crescent whose centroid sits in
+Ethiopia. POWER would have answered a request for the Indian Ocean with a well-formed year
+of marine weather inside an HTTP 200, `EnvironmentSchema` would have accepted the frame, and
+Layer 3 would have been fitted on it. 11.5% of the sample, silently.
+
+**Eight is where more points stop helping, and that is a measurement.** Every in-country
+cell of Nigeria (240) and the Democratic Republic of the Congo (609) was fetched for 2020 and
+the `k`-point country mean scored against the all-cell mean. At `k = 1` the error is 74% of
+Nigeria's seasonal rainfall signal and 198% of the DRC's soil-wetness signal. At `k = 8` the
+error in the country mean is between a quarter and a third of the **within-country** spread
+it is averaging over; doubling to 16 roughly halves that error and changes the within-country
+spread by nothing at all. More points buy precision in a quantity that is already the wrong
+quantity, at twice the POWER requests.
+
+**The refusal of WHO regions is the architecture, not laziness.** A rainfall mean over Africa
+averages together every climate the framework is trying to tell apart, and would then appear
+in the same columns, under the same schema, as a country figure. `environment.py` was written
+to refuse a region it has no points for; this decision makes "we have not built that country"
+and "that region cannot have points" different answers, with the second carrying its reason.
+
+**`region_code` is two vocabularies, not one.** `docs/ENVIRONMENTAL_DATA.md` and
+`environment.py` both say ISO3. True of `who_gho.py`, whose codes come from GHO's
+`SpatialDim`; **not** true of the Layer 3 back-test, whose `region_code` is the WHO Malaria
+Threats Map download's alpha-2 — which `docs/WHO_THREATS_MAP.md` §7 had already flagged. The
+MAP admin-0 layer publishes `iso` and `iso2` on the same feature, so both keys are served
+from one polygon and cannot disagree. Nothing rewrites a region code.
+
+### What follows
+
+- **A verification artefact must agree with what it verifies.** `region_boundaries_simplified.json`
+  exists so an offline test can answer "is this point inside the country it names?". A fixed
+  0.01° simplification was tried and **pushed one point each in Comoros, the Philippines,
+  Sudan, Sierra Leone and Yemen outside its own country**; the build refused to publish it.
+  The tolerance is now per country — the coarsest that still contains all of that country's
+  own points — and is published per country. A test built on a file that disagrees with the
+  mapping is a false green, which is the failure `REVIEW_PR8.md` already records once.
+- **Containment is not trusted to one implementation.** A Hypothesis property checks the
+  ray-casting against an independent winding-number oracle written only for the test.
+  Inverting the ray-cast parity kills thirteen tests including that property; sixteen
+  leakage tests once passed against a model fitted on its own test set, and one algorithm
+  agreeing with itself is how that happens.
+- **Environment workarounds stay out of the library.** POWER resolves to eight AAAA records
+  before any A record and `urllib3` has no Happy Eyeballs fallback: one point request took
+  **169.62 s** on this machine and **1.41 s** with the address family pinned to IPv4. A
+  `curl` probe answers in 1.70 s and hides it entirely, which is why the 23 December probes
+  did not find it. The pin lives in `scripts/analysis/build_region_geography.power_session`,
+  because `build_environment_table` already accepts a caller-supplied `session` so that a
+  fact about one network need not become a fact about the ingester.
+- **A defect is recorded and not fixed here.** `POWER_TIMEOUT = 120.0` does not bound a
+  POWER call's wall time: `requests`' timeout is per socket operation, so the 169.62 s call
+  ran past it without the timeout firing, and `tenacity` would have retried it four times.
+  Bounding total elapsed time changes the fetch layer's retry contract and belongs in its
+  own change.
+- **The aggregation still loses what it always lost, and now there is a number.** The eight
+  points are spread by area, not by population and not by where transmission happens. For
+  the DRC the within-country spread of mean temperature (1.619 °C) **exceeds** its
+  between-month spread (2.1 °C over the year), so for an equatorial country the country mean
+  is not a seasonal covariate at any `k`. Worst of all for `GWETTOP`, surface soil wetness,
+  which is both the most local of the five variables and the one closest to the mechanism —
+  the stand-in for standing water a mosquito actually breeds in. The honest next step is
+  admin-1 region codes, which `Explorer:mapadmin_1_2022` serves on the same open WFS with no
+  account, not more points per country.

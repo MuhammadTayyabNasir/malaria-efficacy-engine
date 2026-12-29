@@ -1,0 +1,2532 @@
+{
+  "format": "dse-region-sampling-points/1",
+  "provenance": {
+    "backtest_detail": {
+      "Artemether-lumefantrine": {
+        "arms": 400,
+        "patients": 28694,
+        "regions": [
+          "AF",
+          "AO",
+          "BD",
+          "BF",
+          "BJ",
+          "BR",
+          "CD",
+          "CF",
+          "CG",
+          "CI",
+          "CM",
+          "CO",
+          "ER",
+          "ET",
+          "GA",
+          "GH",
+          "GM",
+          "GN",
+          "ID",
+          "IN",
+          "KE",
+          "KH",
+          "KM",
+          "LA",
+          "LR",
+          "ML",
+          "MM",
+          "MW",
+          "MZ",
+          "NE",
+          "NG",
+          "PG",
+          "PH",
+          "PK",
+          "RW",
+          "SB",
+          "SD",
+          "SL",
+          "SN",
+          "SO",
+          "SS",
+          "ST",
+          "TD",
+          "TG",
+          "TH",
+          "TZ",
+          "UG",
+          "YE",
+          "ZM"
+        ]
+      },
+      "Artesunate-amodiaquine": {
+        "arms": 167,
+        "patients": 13410,
+        "regions": [
+          "AO",
+          "BF",
+          "BI",
+          "CD",
+          "CG",
+          "CI",
+          "CM",
+          "ER",
+          "GA",
+          "GH",
+          "GN",
+          "GQ",
+          "ID",
+          "KH",
+          "LR",
+          "MG",
+          "ML",
+          "MW",
+          "MZ",
+          "NE",
+          "NG",
+          "SL",
+          "SN",
+          "SS",
+          "ST",
+          "TD",
+          "TG",
+          "TZ",
+          "UG",
+          "ZM"
+        ]
+      },
+      "refused_components": {
+        "amodiaquine": "'amodiaquine' has no marker usable as a genotype class: its markers are graded ['yet_to_be_validated'], against accepted ['candidate_or_associated', 'listed_molecular_marker', 'validated']. Where WHO says resistance is expected but no marker is validated, there is no allele whose frequency could stand in, and Layer 4 should withhold rather than be handed a stand-in.",
+        "lumefantrine": "'lumefantrine' has no marker usable as a genotype class: its markers are graded ['yet_to_be_validated'], against accepted ['candidate_or_associated', 'listed_molecular_marker', 'validated']. Where WHO says resistance is expected but no marker is validated, there is no allele whose frequency could stand in, and Layer 4 should withhold rather than be handed a stand-in."
+      }
+    },
+    "built_utc": "2026-12-29T10:37:51+00:00",
+    "derivation": "Sample points are the centres of POWER grid cells (0.5 deg lat x 0.625 deg lon, lattice anchored at 0) whose centre falls inside the country's own admin-0 polygon, selected by deterministic farthest-point sampling started from the polygon's area centroid. No coordinate in this file was written by hand or from memory; every one is a lattice node the fetched polygon contains.",
+    "feature_count": 52,
+    "layer": "Explorer:mapadmin_0_2022",
+    "licence": "MAP's GeoServer publishes no licence text on the capabilities document; the per-country 'boundary_source' field names the authority each boundary came from and is carried through per region",
+    "payload_bytes": 41052731,
+    "payload_sha256": "c8089ca00bae73604bb36d7fa0bf410bcabb1681d62262dd3884a02cfb34673e",
+    "points_per_region": 8,
+    "region_codes_from": "the Layer 3 back-test's own assembly over data/who/, not a written list",
+    "request_url": "https://data.malariaatlas.org/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=Explorer%3Amapadmin_0_2022&outputFormat=application%2Fjson&srsName=EPSG%3A4326&CQL_FILTER=iso2+IN+%28%27AF%27%2C%27AO%27%2C%27BD%27%2C%27BF%27%2C%27BI%27%2C%27BJ%27%2C%27BR%27%2C%27CD%27%2C%27CF%27%2C%27CG%27%2C%27CI%27%2C%27CM%27%2C%27CO%27%2C%27ER%27%2C%27ET%27%2C%27GA%27%2C%27GH%27%2C%27GM%27%2C%27GN%27%2C%27GQ%27%2C%27ID%27%2C%27IN%27%2C%27KE%27%2C%27KH%27%2C%27KM%27%2C%27LA%27%2C%27LR%27%2C%27MG%27%2C%27ML%27%2C%27MM%27%2C%27MW%27%2C%27MZ%27%2C%27NE%27%2C%27NG%27%2C%27PG%27%2C%27PH%27%2C%27PK%27%2C%27RW%27%2C%27SB%27%2C%27SD%27%2C%27SL%27%2C%27SN%27%2C%27SO%27%2C%27SS%27%2C%27ST%27%2C%27TD%27%2C%27TG%27%2C%27TH%27%2C%27TZ%27%2C%27UG%27%2C%27YE%27%2C%27ZM%27%29",
+    "source": "Malaria Atlas Project GeoServer, open WFS, no account and no terms accepted"
+  },
+  "refused": {
+    "AFR": "WHO region, not a country: see GLOBAL -- a continental mean averages the signal away",
+    "AMR": "WHO region, not a country: see GLOBAL -- a continental mean averages the signal away",
+    "EMR": "WHO region, not a country: see GLOBAL -- a continental mean averages the signal away",
+    "EUR": "WHO region, not a country: see GLOBAL -- a continental mean averages the signal away",
+    "GLOBAL": "a worldwide mean of rainfall, temperature and humidity is not a covariate of anything: it averages every climate the model is trying to tell apart, and would then appear in the same columns as a country figure",
+    "SEAR": "WHO region, not a country: see GLOBAL -- a continental mean averages the signal away",
+    "WPR": "WHO region, not a country: see GLOBAL -- a continental mean averages the signal away"
+  },
+  "regions": {
+    "AFG": {
+      "area_km2": 642049.1,
+      "boundary_gid": 35,
+      "boundary_source": "GAUL 2015",
+      "candidate_cells": 198,
+      "centroid_lon_lat": [
+        66.0268,
+        33.8315
+      ],
+      "centroid_outside": false,
+      "iso2": "AF",
+      "name": "Afghanistan",
+      "points": [
+        {
+          "latitude": 30.0,
+          "longitude": 61.25
+        },
+        {
+          "latitude": 30.0,
+          "longitude": 66.25
+        },
+        {
+          "latitude": 34.0,
+          "longitude": 66.25
+        },
+        {
+          "latitude": 34.0,
+          "longitude": 70.625
+        },
+        {
+          "latitude": 35.0,
+          "longitude": 61.25
+        },
+        {
+          "latitude": 37.0,
+          "longitude": 65.0
+        },
+        {
+          "latitude": 37.0,
+          "longitude": 69.375
+        },
+        {
+          "latitude": 37.0,
+          "longitude": 74.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "AGO": {
+      "area_km2": 1251549.2,
+      "boundary_gid": 247,
+      "boundary_source": "USCB 2019",
+      "candidate_cells": 329,
+      "centroid_lon_lat": [
+        17.5485,
+        -12.2958
+      ],
+      "centroid_outside": false,
+      "iso2": "AO",
+      "name": "Angola",
+      "points": [
+        {
+          "latitude": -17.5,
+          "longitude": 23.125
+        },
+        {
+          "latitude": -17.0,
+          "longitude": 11.875
+        },
+        {
+          "latitude": -17.0,
+          "longitude": 16.875
+        },
+        {
+          "latitude": -12.5,
+          "longitude": 17.5
+        },
+        {
+          "latitude": -11.0,
+          "longitude": 23.75
+        },
+        {
+          "latitude": -9.5,
+          "longitude": 13.75
+        },
+        {
+          "latitude": -7.5,
+          "longitude": 20.0
+        },
+        {
+          "latitude": -5.0,
+          "longitude": 12.5
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "BDI": {
+      "area_km2": 26976.6,
+      "boundary_gid": 43,
+      "boundary_source": "IGEBU and OCHA Burundi 2017/2020",
+      "candidate_cells": 8,
+      "centroid_lon_lat": [
+        29.8905,
+        -3.3665
+      ],
+      "centroid_outside": false,
+      "iso2": "BI",
+      "name": "Burundi",
+      "points": [
+        {
+          "latitude": -4.0,
+          "longitude": 29.375
+        },
+        {
+          "latitude": -4.0,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -3.5,
+          "longitude": 29.375
+        },
+        {
+          "latitude": -3.5,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -3.0,
+          "longitude": 29.375
+        },
+        {
+          "latitude": -3.0,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -3.0,
+          "longitude": 30.625
+        },
+        {
+          "latitude": -2.5,
+          "longitude": 30.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "BEN": {
+      "area_km2": 116072.2,
+      "boundary_gid": 236,
+      "boundary_source": "WHO 2019",
+      "candidate_cells": 32,
+      "centroid_lon_lat": [
+        2.3398,
+        9.6503
+      ],
+      "centroid_outside": false,
+      "iso2": "BJ",
+      "name": "Benin",
+      "points": [
+        {
+          "latitude": 6.5,
+          "longitude": 1.875
+        },
+        {
+          "latitude": 7.0,
+          "longitude": 2.5
+        },
+        {
+          "latitude": 8.0,
+          "longitude": 2.5
+        },
+        {
+          "latitude": 9.5,
+          "longitude": 2.5
+        },
+        {
+          "latitude": 10.5,
+          "longitude": 3.75
+        },
+        {
+          "latitude": 11.0,
+          "longitude": 1.25
+        },
+        {
+          "latitude": 11.0,
+          "longitude": 2.5
+        },
+        {
+          "latitude": 12.0,
+          "longitude": 3.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "BFA": {
+      "area_km2": 274340.2,
+      "boundary_gid": 237,
+      "boundary_source": "WHO 2019",
+      "candidate_cells": 73,
+      "centroid_lon_lat": [
+        -1.7464,
+        12.2744
+      ],
+      "centroid_outside": false,
+      "iso2": "BF",
+      "name": "Burkina Faso",
+      "points": [
+        {
+          "latitude": 10.0,
+          "longitude": -3.125
+        },
+        {
+          "latitude": 10.5,
+          "longitude": -5.0
+        },
+        {
+          "latitude": 11.0,
+          "longitude": -0.625
+        },
+        {
+          "latitude": 11.5,
+          "longitude": 1.875
+        },
+        {
+          "latitude": 12.5,
+          "longitude": -4.375
+        },
+        {
+          "latitude": 12.5,
+          "longitude": -1.875
+        },
+        {
+          "latitude": 13.0,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 15.0,
+          "longitude": -0.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "BGD": {
+      "area_km2": 139194.4,
+      "boundary_gid": 215,
+      "boundary_source": "Bangladesh Bureau of Statistics 2015",
+      "candidate_cells": 39,
+      "centroid_lon_lat": [
+        90.2789,
+        23.8392
+      ],
+      "centroid_outside": false,
+      "iso2": "BD",
+      "name": "Bangladesh",
+      "points": [
+        {
+          "latitude": 21.5,
+          "longitude": 92.5
+        },
+        {
+          "latitude": 22.0,
+          "longitude": 89.375
+        },
+        {
+          "latitude": 22.5,
+          "longitude": 90.625
+        },
+        {
+          "latitude": 23.0,
+          "longitude": 91.875
+        },
+        {
+          "latitude": 23.5,
+          "longitude": 88.75
+        },
+        {
+          "latitude": 24.0,
+          "longitude": 90.0
+        },
+        {
+          "latitude": 25.0,
+          "longitude": 91.875
+        },
+        {
+          "latitude": 26.0,
+          "longitude": 88.75
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "BRA": {
+      "area_km2": 8516770.8,
+      "boundary_gid": 47,
+      "boundary_source": "Brazil IBGE 2015",
+      "candidate_cells": 2264,
+      "centroid_lon_lat": [
+        -53.0796,
+        -10.7679
+      ],
+      "centroid_outside": false,
+      "iso2": "BR",
+      "name": "Brazil",
+      "points": [
+        {
+          "latitude": -33.5,
+          "longitude": -53.125
+        },
+        {
+          "latitude": -22.0,
+          "longitude": -57.5
+        },
+        {
+          "latitude": -22.0,
+          "longitude": -41.25
+        },
+        {
+          "latitude": -11.0,
+          "longitude": -53.125
+        },
+        {
+          "latitude": -7.0,
+          "longitude": -73.75
+        },
+        {
+          "latitude": -6.5,
+          "longitude": -35.0
+        },
+        {
+          "latitude": -1.0,
+          "longitude": -46.25
+        },
+        {
+          "latitude": 5.0,
+          "longitude": -60.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "CAF": {
+      "area_km2": 622257.8,
+      "boundary_gid": 37,
+      "boundary_source": "GAUL 2015",
+      "candidate_cells": 163,
+      "centroid_lon_lat": [
+        20.4855,
+        6.5755
+      ],
+      "centroid_outside": false,
+      "iso2": "CF",
+      "name": "Central African Republic",
+      "points": [
+        {
+          "latitude": 4.0,
+          "longitude": 18.125
+        },
+        {
+          "latitude": 4.5,
+          "longitude": 15.0
+        },
+        {
+          "latitude": 5.0,
+          "longitude": 23.75
+        },
+        {
+          "latitude": 5.5,
+          "longitude": 26.875
+        },
+        {
+          "latitude": 6.5,
+          "longitude": 20.625
+        },
+        {
+          "latitude": 7.5,
+          "longitude": 16.875
+        },
+        {
+          "latitude": 8.0,
+          "longitude": 24.375
+        },
+        {
+          "latitude": 11.0,
+          "longitude": 22.5
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "CIV": {
+      "area_km2": 323360.6,
+      "boundary_gid": 227,
+      "boundary_source": "OCHA-CI 2018",
+      "candidate_cells": 85,
+      "centroid_lon_lat": [
+        -5.5532,
+        7.6237
+      ],
+      "centroid_outside": false,
+      "iso2": "CI",
+      "name": "C\u00f4te d'Ivoire",
+      "points": [
+        {
+          "latitude": 4.5,
+          "longitude": -7.5
+        },
+        {
+          "latitude": 5.5,
+          "longitude": -5.625
+        },
+        {
+          "latitude": 5.5,
+          "longitude": -3.125
+        },
+        {
+          "latitude": 7.0,
+          "longitude": -8.125
+        },
+        {
+          "latitude": 7.5,
+          "longitude": -5.625
+        },
+        {
+          "latitude": 9.5,
+          "longitude": -3.125
+        },
+        {
+          "latitude": 10.0,
+          "longitude": -8.125
+        },
+        {
+          "latitude": 10.0,
+          "longitude": -5.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "CMR": {
+      "area_km2": 467565.3,
+      "boundary_gid": 48,
+      "boundary_source": "Cameroon MOH",
+      "candidate_cells": 124,
+      "centroid_lon_lat": [
+        12.7432,
+        5.6915
+      ],
+      "centroid_outside": false,
+      "iso2": "CM",
+      "name": "Cameroon",
+      "points": [
+        {
+          "latitude": 2.0,
+          "longitude": 15.625
+        },
+        {
+          "latitude": 2.5,
+          "longitude": 10.0
+        },
+        {
+          "latitude": 3.0,
+          "longitude": 13.125
+        },
+        {
+          "latitude": 5.5,
+          "longitude": 12.5
+        },
+        {
+          "latitude": 6.0,
+          "longitude": 9.375
+        },
+        {
+          "latitude": 6.5,
+          "longitude": 14.375
+        },
+        {
+          "latitude": 9.0,
+          "longitude": 14.375
+        },
+        {
+          "latitude": 13.0,
+          "longitude": 14.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "COD": {
+      "area_km2": 2339613.8,
+      "boundary_gid": 49,
+      "boundary_source": "R\u00e9f\u00e9rentiel G\u00e9ographique Commun 2015",
+      "candidate_cells": 609,
+      "centroid_lon_lat": [
+        23.6548,
+        -2.8772
+      ],
+      "centroid_outside": false,
+      "iso2": "CD",
+      "name": "Democratic Republic of the Congo",
+      "points": [
+        {
+          "latitude": -13.0,
+          "longitude": 29.375
+        },
+        {
+          "latitude": -10.5,
+          "longitude": 22.5
+        },
+        {
+          "latitude": -6.5,
+          "longitude": 29.375
+        },
+        {
+          "latitude": -6.0,
+          "longitude": 12.5
+        },
+        {
+          "latitude": -3.0,
+          "longitude": 23.75
+        },
+        {
+          "latitude": -1.5,
+          "longitude": 17.5
+        },
+        {
+          "latitude": 3.5,
+          "longitude": 30.625
+        },
+        {
+          "latitude": 5.0,
+          "longitude": 19.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "COG": {
+      "area_km2": 342165.3,
+      "boundary_gid": 38,
+      "boundary_source": "GAUL 2015",
+      "candidate_cells": 87,
+      "centroid_lon_lat": [
+        15.2408,
+        -0.8293
+      ],
+      "centroid_outside": false,
+      "iso2": "CG",
+      "name": "Congo",
+      "points": [
+        {
+          "latitude": -4.5,
+          "longitude": 15.0
+        },
+        {
+          "latitude": -4.0,
+          "longitude": 11.25
+        },
+        {
+          "latitude": -2.5,
+          "longitude": 13.125
+        },
+        {
+          "latitude": -1.0,
+          "longitude": 15.0
+        },
+        {
+          "latitude": 0.5,
+          "longitude": 17.5
+        },
+        {
+          "latitude": 2.0,
+          "longitude": 13.75
+        },
+        {
+          "latitude": 2.0,
+          "longitude": 16.25
+        },
+        {
+          "latitude": 3.5,
+          "longitude": 18.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "COL": {
+      "area_km2": 1142795.5,
+      "boundary_gid": 50,
+      "boundary_source": "Colombia SIG-OT 2009",
+      "candidate_cells": 291,
+      "centroid_lon_lat": [
+        -73.0811,
+        3.9083
+      ],
+      "centroid_outside": false,
+      "iso2": "CO",
+      "name": "Colombia",
+      "points": [
+        {
+          "latitude": -4.0,
+          "longitude": -70.0
+        },
+        {
+          "latitude": -1.0,
+          "longitude": -73.75
+        },
+        {
+          "latitude": 1.0,
+          "longitude": -69.375
+        },
+        {
+          "latitude": 1.5,
+          "longitude": -78.75
+        },
+        {
+          "latitude": 4.0,
+          "longitude": -73.125
+        },
+        {
+          "latitude": 6.0,
+          "longitude": -67.5
+        },
+        {
+          "latitude": 9.0,
+          "longitude": -76.25
+        },
+        {
+          "latitude": 12.0,
+          "longitude": -71.25
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "COM": {
+      "area_km2": 1677.8,
+      "boundary_gid": 217,
+      "boundary_source": "MAP Admin 2013",
+      "candidate_cells": 0,
+      "centroid_lon_lat": [
+        43.6711,
+        -11.8875
+      ],
+      "centroid_outside": true,
+      "iso2": "KM",
+      "name": "Comoros",
+      "points": [
+        {
+          "latitude": -11.9,
+          "longitude": 43.5
+        }
+      ],
+      "smaller_than_one_power_cell": true
+    },
+    "ERI": {
+      "area_km2": 120838.8,
+      "boundary_gid": 11,
+      "boundary_source": "MAP Admin 2013",
+      "candidate_cells": 32,
+      "centroid_lon_lat": [
+        38.8364,
+        15.3819
+      ],
+      "centroid_outside": false,
+      "iso2": "ER",
+      "name": "Eritrea",
+      "points": [
+        {
+          "latitude": 13.0,
+          "longitude": 42.5
+        },
+        {
+          "latitude": 14.5,
+          "longitude": 36.875
+        },
+        {
+          "latitude": 14.5,
+          "longitude": 38.75
+        },
+        {
+          "latitude": 14.5,
+          "longitude": 40.625
+        },
+        {
+          "latitude": 15.5,
+          "longitude": 38.75
+        },
+        {
+          "latitude": 16.0,
+          "longitude": 36.875
+        },
+        {
+          "latitude": 16.5,
+          "longitude": 38.75
+        },
+        {
+          "latitude": 17.5,
+          "longitude": 38.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "ETH": {
+      "area_km2": 1134012.8,
+      "boundary_gid": 228,
+      "boundary_source": "Ethiopia CSA and BoFED 2020",
+      "candidate_cells": 298,
+      "centroid_lon_lat": [
+        39.6358,
+        8.6302
+      ],
+      "centroid_outside": false,
+      "iso2": "ET",
+      "name": "Ethiopia",
+      "points": [
+        {
+          "latitude": 4.0,
+          "longitude": 41.875
+        },
+        {
+          "latitude": 4.5,
+          "longitude": 36.875
+        },
+        {
+          "latitude": 7.0,
+          "longitude": 46.875
+        },
+        {
+          "latitude": 8.0,
+          "longitude": 33.125
+        },
+        {
+          "latitude": 8.5,
+          "longitude": 39.375
+        },
+        {
+          "latitude": 11.0,
+          "longitude": 36.25
+        },
+        {
+          "latitude": 12.0,
+          "longitude": 41.875
+        },
+        {
+          "latitude": 14.5,
+          "longitude": 38.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "GAB": {
+      "area_km2": 265901.9,
+      "boundary_gid": 12,
+      "boundary_source": "MAP Admin 2013",
+      "candidate_cells": 68,
+      "centroid_lon_lat": [
+        11.7837,
+        -0.6227
+      ],
+      "centroid_outside": false,
+      "iso2": "GA",
+      "name": "Gabon",
+      "points": [
+        {
+          "latitude": -3.5,
+          "longitude": 11.25
+        },
+        {
+          "latitude": -2.0,
+          "longitude": 11.25
+        },
+        {
+          "latitude": -1.5,
+          "longitude": 9.375
+        },
+        {
+          "latitude": -1.5,
+          "longitude": 14.375
+        },
+        {
+          "latitude": -0.5,
+          "longitude": 11.875
+        },
+        {
+          "latitude": 0.5,
+          "longitude": 10.0
+        },
+        {
+          "latitude": 1.0,
+          "longitude": 14.375
+        },
+        {
+          "latitude": 2.0,
+          "longitude": 11.875
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "GHA": {
+      "area_km2": 240008.8,
+      "boundary_gid": 229,
+      "boundary_source": "WHO 2020",
+      "candidate_cells": 62,
+      "centroid_lon_lat": [
+        -1.2055,
+        7.9645
+      ],
+      "centroid_outside": false,
+      "iso2": "GH",
+      "name": "Ghana",
+      "points": [
+        {
+          "latitude": 5.0,
+          "longitude": -2.5
+        },
+        {
+          "latitude": 6.0,
+          "longitude": -1.25
+        },
+        {
+          "latitude": 6.0,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 6.5,
+          "longitude": -3.125
+        },
+        {
+          "latitude": 8.0,
+          "longitude": -1.25
+        },
+        {
+          "latitude": 8.5,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 10.5,
+          "longitude": -2.5
+        },
+        {
+          "latitude": 11.0,
+          "longitude": 0.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "GIN": {
+      "area_km2": 245784.6,
+      "boundary_gid": 208,
+      "boundary_source": "GAUL 2015",
+      "candidate_cells": 64,
+      "centroid_lon_lat": [
+        -10.9376,
+        10.4345
+      ],
+      "centroid_outside": false,
+      "iso2": "GN",
+      "name": "Guinea",
+      "points": [
+        {
+          "latitude": 8.0,
+          "longitude": -8.125
+        },
+        {
+          "latitude": 8.5,
+          "longitude": -10.625
+        },
+        {
+          "latitude": 9.5,
+          "longitude": -13.125
+        },
+        {
+          "latitude": 9.5,
+          "longitude": -8.75
+        },
+        {
+          "latitude": 10.5,
+          "longitude": -11.25
+        },
+        {
+          "latitude": 11.5,
+          "longitude": -14.375
+        },
+        {
+          "latitude": 11.5,
+          "longitude": -8.75
+        },
+        {
+          "latitude": 12.0,
+          "longitude": -12.5
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "GMB": {
+      "area_km2": 10714.8,
+      "boundary_gid": 40,
+      "boundary_source": "GAUL 2015",
+      "candidate_cells": 3,
+      "centroid_lon_lat": [
+        -15.4111,
+        13.4516
+      ],
+      "centroid_outside": false,
+      "iso2": "GM",
+      "name": "Gambia",
+      "points": [
+        {
+          "latitude": 13.5,
+          "longitude": -16.25
+        },
+        {
+          "latitude": 13.5,
+          "longitude": -15.625
+        },
+        {
+          "latitude": 13.5,
+          "longitude": -15.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "GNQ": {
+      "area_km2": 27108.2,
+      "boundary_gid": 25,
+      "boundary_source": "GADM v2.8",
+      "candidate_cells": 10,
+      "centroid_lon_lat": [
+        10.3345,
+        1.7028
+      ],
+      "centroid_outside": false,
+      "iso2": "GQ",
+      "name": "Equatorial Guinea",
+      "points": [
+        {
+          "latitude": 1.0,
+          "longitude": 10.0
+        },
+        {
+          "latitude": 1.0,
+          "longitude": 10.625
+        },
+        {
+          "latitude": 1.0,
+          "longitude": 11.25
+        },
+        {
+          "latitude": 1.5,
+          "longitude": 10.0
+        },
+        {
+          "latitude": 1.5,
+          "longitude": 10.625
+        },
+        {
+          "latitude": 2.0,
+          "longitude": 10.0
+        },
+        {
+          "latitude": 2.0,
+          "longitude": 11.25
+        },
+        {
+          "latitude": 3.5,
+          "longitude": 8.75
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "IDN": {
+      "area_km2": 1900757.3,
+      "boundary_gid": 234,
+      "boundary_source": "BPS Indonesia 2020",
+      "candidate_cells": 489,
+      "centroid_lon_lat": [
+        117.3126,
+        -2.2297
+      ],
+      "centroid_outside": true,
+      "iso2": "ID",
+      "name": "Indonesia",
+      "points": [
+        {
+          "latitude": -10.0,
+          "longitude": 124.375
+        },
+        {
+          "latitude": -8.5,
+          "longitude": 140.625
+        },
+        {
+          "latitude": -8.0,
+          "longitude": 111.25
+        },
+        {
+          "latitude": -5.0,
+          "longitude": 103.75
+        },
+        {
+          "latitude": -2.0,
+          "longitude": 116.25
+        },
+        {
+          "latitude": -0.5,
+          "longitude": 130.625
+        },
+        {
+          "latitude": 4.0,
+          "longitude": 108.125
+        },
+        {
+          "latitude": 5.5,
+          "longitude": 95.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "IND": {
+      "area_km2": 3161055.3,
+      "boundary_gid": 238,
+      "boundary_source": "geoBoundaries (Open) / Pathways Data Pvt. Ltd. 2021",
+      "candidate_cells": 888,
+      "centroid_lon_lat": [
+        79.6244,
+        22.8835
+      ],
+      "centroid_outside": false,
+      "iso2": "IN",
+      "name": "India",
+      "points": [
+        {
+          "latitude": 7.0,
+          "longitude": 93.75
+        },
+        {
+          "latitude": 8.5,
+          "longitude": 77.5
+        },
+        {
+          "latitude": 16.5,
+          "longitude": 73.75
+        },
+        {
+          "latitude": 22.5,
+          "longitude": 88.75
+        },
+        {
+          "latitude": 23.0,
+          "longitude": 79.375
+        },
+        {
+          "latitude": 23.5,
+          "longitude": 68.75
+        },
+        {
+          "latitude": 28.0,
+          "longitude": 96.875
+        },
+        {
+          "latitude": 34.5,
+          "longitude": 74.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "KEN": {
+      "area_km2": 587415.5,
+      "boundary_gid": 248,
+      "boundary_source": "USCB 2020",
+      "candidate_cells": 150,
+      "centroid_lon_lat": [
+        37.8457,
+        0.5608
+      ],
+      "centroid_outside": false,
+      "iso2": "KE",
+      "name": "Kenya",
+      "points": [
+        {
+          "latitude": -4.5,
+          "longitude": 39.375
+        },
+        {
+          "latitude": -2.5,
+          "longitude": 36.875
+        },
+        {
+          "latitude": -1.5,
+          "longitude": 41.25
+        },
+        {
+          "latitude": -1.0,
+          "longitude": 34.375
+        },
+        {
+          "latitude": 0.5,
+          "longitude": 38.125
+        },
+        {
+          "latitude": 3.5,
+          "longitude": 41.25
+        },
+        {
+          "latitude": 4.0,
+          "longitude": 37.5
+        },
+        {
+          "latitude": 4.5,
+          "longitude": 34.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "KHM": {
+      "area_km2": 182119.8,
+      "boundary_gid": 56,
+      "boundary_source": "Cambodia Department of Geography of the MLMUPC 2014",
+      "candidate_cells": 50,
+      "centroid_lon_lat": [
+        104.9202,
+        12.7087
+      ],
+      "centroid_outside": false,
+      "iso2": "KH",
+      "name": "Cambodia",
+      "points": [
+        {
+          "latitude": 11.0,
+          "longitude": 103.125
+        },
+        {
+          "latitude": 11.0,
+          "longitude": 105.625
+        },
+        {
+          "latitude": 12.5,
+          "longitude": 105.0
+        },
+        {
+          "latitude": 12.5,
+          "longitude": 107.5
+        },
+        {
+          "latitude": 13.5,
+          "longitude": 102.5
+        },
+        {
+          "latitude": 13.5,
+          "longitude": 106.25
+        },
+        {
+          "latitude": 14.0,
+          "longitude": 104.375
+        },
+        {
+          "latitude": 14.5,
+          "longitude": 107.5
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "LAO": {
+      "area_km2": 231099.8,
+      "boundary_gid": 57,
+      "boundary_source": "Laos NGD 2016",
+      "candidate_cells": 62,
+      "centroid_lon_lat": [
+        103.7678,
+        18.5062
+      ],
+      "centroid_outside": false,
+      "iso2": "LA",
+      "name": "Laos",
+      "points": [
+        {
+          "latitude": 14.5,
+          "longitude": 106.875
+        },
+        {
+          "latitude": 17.0,
+          "longitude": 106.25
+        },
+        {
+          "latitude": 18.0,
+          "longitude": 101.25
+        },
+        {
+          "latitude": 18.5,
+          "longitude": 103.75
+        },
+        {
+          "latitude": 20.0,
+          "longitude": 100.625
+        },
+        {
+          "latitude": 20.0,
+          "longitude": 102.5
+        },
+        {
+          "latitude": 20.5,
+          "longitude": 104.375
+        },
+        {
+          "latitude": 22.0,
+          "longitude": 101.875
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "LBR": {
+      "area_km2": 96342.9,
+      "boundary_gid": 27,
+      "boundary_source": "GADM v2.8",
+      "candidate_cells": 22,
+      "centroid_lon_lat": [
+        -9.3081,
+        6.4481
+      ],
+      "centroid_outside": false,
+      "iso2": "LR",
+      "name": "Liberia",
+      "points": [
+        {
+          "latitude": 5.0,
+          "longitude": -8.75
+        },
+        {
+          "latitude": 5.5,
+          "longitude": -9.375
+        },
+        {
+          "latitude": 5.5,
+          "longitude": -7.5
+        },
+        {
+          "latitude": 6.0,
+          "longitude": -10.0
+        },
+        {
+          "latitude": 6.0,
+          "longitude": -8.125
+        },
+        {
+          "latitude": 6.5,
+          "longitude": -9.375
+        },
+        {
+          "latitude": 7.0,
+          "longitude": -11.25
+        },
+        {
+          "latitude": 8.0,
+          "longitude": -10.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "MDG": {
+      "area_km2": 593345.4,
+      "boundary_gid": 219,
+      "boundary_source": "Madagascar NMCP 2016",
+      "candidate_cells": 161,
+      "centroid_lon_lat": [
+        46.7003,
+        -19.3794
+      ],
+      "centroid_outside": false,
+      "iso2": "MG",
+      "name": "Madagascar",
+      "points": [
+        {
+          "latitude": -25.5,
+          "longitude": 45.625
+        },
+        {
+          "latitude": -22.5,
+          "longitude": 47.5
+        },
+        {
+          "latitude": -22.0,
+          "longitude": 43.75
+        },
+        {
+          "latitude": -19.5,
+          "longitude": 46.875
+        },
+        {
+          "latitude": -17.5,
+          "longitude": 44.375
+        },
+        {
+          "latitude": -17.5,
+          "longitude": 49.375
+        },
+        {
+          "latitude": -15.5,
+          "longitude": 46.875
+        },
+        {
+          "latitude": -12.5,
+          "longitude": 49.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "MLI": {
+      "area_km2": 1255492.0,
+      "boundary_gid": 240,
+      "boundary_source": "WHO 2021",
+      "candidate_cells": 340,
+      "centroid_lon_lat": [
+        -3.5216,
+        17.3551
+      ],
+      "centroid_outside": false,
+      "iso2": "ML",
+      "name": "Mali",
+      "points": [
+        {
+          "latitude": 10.5,
+          "longitude": -5.625
+        },
+        {
+          "latitude": 12.0,
+          "longitude": -11.25
+        },
+        {
+          "latitude": 14.5,
+          "longitude": -7.5
+        },
+        {
+          "latitude": 16.0,
+          "longitude": 3.75
+        },
+        {
+          "latitude": 17.5,
+          "longitude": -3.75
+        },
+        {
+          "latitude": 21.0,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 21.5,
+          "longitude": -3.75
+        },
+        {
+          "latitude": 24.5,
+          "longitude": -6.25
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "MMR": {
+      "area_km2": 669157.3,
+      "boundary_gid": 202,
+      "boundary_source": "Myanmar MIMU 2015",
+      "candidate_cells": 188,
+      "centroid_lon_lat": [
+        96.5062,
+        21.1313
+      ],
+      "centroid_outside": false,
+      "iso2": "MM",
+      "name": "Myanmar",
+      "points": [
+        {
+          "latitude": 10.5,
+          "longitude": 98.75
+        },
+        {
+          "latitude": 16.0,
+          "longitude": 98.125
+        },
+        {
+          "latitude": 16.5,
+          "longitude": 94.375
+        },
+        {
+          "latitude": 20.5,
+          "longitude": 100.0
+        },
+        {
+          "latitude": 21.0,
+          "longitude": 96.25
+        },
+        {
+          "latitude": 24.0,
+          "longitude": 98.75
+        },
+        {
+          "latitude": 25.0,
+          "longitude": 95.0
+        },
+        {
+          "latitude": 28.0,
+          "longitude": 98.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "MOZ": {
+      "area_km2": 789319.6,
+      "boundary_gid": 249,
+      "boundary_source": "USCB 2020",
+      "candidate_cells": 210,
+      "centroid_lon_lat": [
+        35.5529,
+        -17.2582
+      ],
+      "centroid_outside": false,
+      "iso2": "MZ",
+      "name": "Mozambique",
+      "points": [
+        {
+          "latitude": -26.5,
+          "longitude": 32.5
+        },
+        {
+          "latitude": -24.0,
+          "longitude": 35.0
+        },
+        {
+          "latitude": -21.5,
+          "longitude": 32.5
+        },
+        {
+          "latitude": -17.5,
+          "longitude": 35.625
+        },
+        {
+          "latitude": -15.5,
+          "longitude": 40.0
+        },
+        {
+          "latitude": -15.0,
+          "longitude": 30.625
+        },
+        {
+          "latitude": -12.0,
+          "longitude": 35.0
+        },
+        {
+          "latitude": -11.0,
+          "longitude": 40.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "MWI": {
+      "area_km2": 119164.0,
+      "boundary_gid": 15,
+      "boundary_source": "MAP Admin 2013",
+      "candidate_cells": 33,
+      "centroid_lon_lat": [
+        34.3064,
+        -13.2222
+      ],
+      "centroid_outside": false,
+      "iso2": "MW",
+      "name": "Malawi",
+      "points": [
+        {
+          "latitude": -16.5,
+          "longitude": 35.0
+        },
+        {
+          "latitude": -14.5,
+          "longitude": 33.75
+        },
+        {
+          "latitude": -14.5,
+          "longitude": 35.625
+        },
+        {
+          "latitude": -13.0,
+          "longitude": 33.125
+        },
+        {
+          "latitude": -13.0,
+          "longitude": 34.375
+        },
+        {
+          "latitude": -12.0,
+          "longitude": 33.75
+        },
+        {
+          "latitude": -11.0,
+          "longitude": 34.375
+        },
+        {
+          "latitude": -9.5,
+          "longitude": 33.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "NER": {
+      "area_km2": 1186389.3,
+      "boundary_gid": 221,
+      "boundary_source": "Niger IGNN 2006 and OCHA/ROWCA (2014/2015)",
+      "candidate_cells": 320,
+      "centroid_lon_lat": [
+        9.4004,
+        17.4205
+      ],
+      "centroid_outside": false,
+      "iso2": "NE",
+      "name": "Niger",
+      "points": [
+        {
+          "latitude": 13.5,
+          "longitude": 11.25
+        },
+        {
+          "latitude": 14.0,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 14.0,
+          "longitude": 5.625
+        },
+        {
+          "latitude": 16.5,
+          "longitude": 15.0
+        },
+        {
+          "latitude": 17.5,
+          "longitude": 9.375
+        },
+        {
+          "latitude": 19.0,
+          "longitude": 4.375
+        },
+        {
+          "latitude": 22.0,
+          "longitude": 10.0
+        },
+        {
+          "latitude": 22.5,
+          "longitude": 15.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "NGA": {
+      "area_km2": 914084.7,
+      "boundary_gid": 210,
+      "boundary_source": "GAUL 2015",
+      "candidate_cells": 240,
+      "centroid_lon_lat": [
+        8.097,
+        9.5858
+      ],
+      "centroid_outside": false,
+      "iso2": "NG",
+      "name": "Nigeria",
+      "points": [
+        {
+          "latitude": 4.5,
+          "longitude": 7.5
+        },
+        {
+          "latitude": 6.5,
+          "longitude": 3.125
+        },
+        {
+          "latitude": 9.0,
+          "longitude": 12.5
+        },
+        {
+          "latitude": 9.5,
+          "longitude": 8.125
+        },
+        {
+          "latitude": 10.0,
+          "longitude": 3.75
+        },
+        {
+          "latitude": 13.0,
+          "longitude": 10.0
+        },
+        {
+          "latitude": 13.5,
+          "longitude": 4.375
+        },
+        {
+          "latitude": 13.5,
+          "longitude": 13.75
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "PAK": {
+      "area_km2": 876805.6,
+      "boundary_gid": 44,
+      "boundary_source": "ALHASAN Systems Private Limited 2017",
+      "candidate_cells": 266,
+      "centroid_lon_lat": [
+        69.3952,
+        29.9686
+      ],
+      "centroid_outside": false,
+      "iso2": "PK",
+      "name": "Pakistan",
+      "points": [
+        {
+          "latitude": 24.0,
+          "longitude": 68.75
+        },
+        {
+          "latitude": 25.5,
+          "longitude": 61.875
+        },
+        {
+          "latitude": 26.0,
+          "longitude": 65.625
+        },
+        {
+          "latitude": 29.5,
+          "longitude": 64.375
+        },
+        {
+          "latitude": 30.0,
+          "longitude": 69.375
+        },
+        {
+          "latitude": 31.0,
+          "longitude": 74.375
+        },
+        {
+          "latitude": 34.5,
+          "longitude": 71.25
+        },
+        {
+          "latitude": 35.5,
+          "longitude": 76.875
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "PHL": {
+      "area_km2": 296863.7,
+      "boundary_gid": 223,
+      "boundary_source": "GADM v2.8 and IHME GBD2019/2021",
+      "candidate_cells": 86,
+      "centroid_lon_lat": [
+        122.8671,
+        11.7347
+      ],
+      "centroid_outside": true,
+      "iso2": "PH",
+      "name": "Philippines",
+      "points": [
+        {
+          "latitude": 5.0,
+          "longitude": 120.0
+        },
+        {
+          "latitude": 6.0,
+          "longitude": 125.625
+        },
+        {
+          "latitude": 8.0,
+          "longitude": 122.5
+        },
+        {
+          "latitude": 9.5,
+          "longitude": 125.625
+        },
+        {
+          "latitude": 10.0,
+          "longitude": 118.75
+        },
+        {
+          "latitude": 11.5,
+          "longitude": 123.125
+        },
+        {
+          "latitude": 15.0,
+          "longitude": 121.875
+        },
+        {
+          "latitude": 18.5,
+          "longitude": 120.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "PNG": {
+      "area_km2": 465429.4,
+      "boundary_gid": 204,
+      "boundary_source": "WHO",
+      "candidate_cells": 119,
+      "centroid_lon_lat": [
+        145.2406,
+        -6.4793
+      ],
+      "centroid_outside": false,
+      "iso2": "PG",
+      "name": "Papua New Guinea",
+      "points": [
+        {
+          "latitude": -10.5,
+          "longitude": 150.625
+        },
+        {
+          "latitude": -9.0,
+          "longitude": 141.25
+        },
+        {
+          "latitude": -9.0,
+          "longitude": 147.5
+        },
+        {
+          "latitude": -6.5,
+          "longitude": 145.0
+        },
+        {
+          "latitude": -6.5,
+          "longitude": 155.625
+        },
+        {
+          "latitude": -6.0,
+          "longitude": 149.375
+        },
+        {
+          "latitude": -3.0,
+          "longitude": 141.25
+        },
+        {
+          "latitude": -2.5,
+          "longitude": 150.0
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "RWA": {
+      "area_km2": 25502.1,
+      "boundary_gid": 59,
+      "boundary_source": "Rwanda NISR 2012",
+      "candidate_cells": 6,
+      "centroid_lon_lat": [
+        29.9232,
+        -1.9998
+      ],
+      "centroid_outside": false,
+      "iso2": "RW",
+      "name": "Rwanda",
+      "points": [
+        {
+          "latitude": -2.5,
+          "longitude": 29.375
+        },
+        {
+          "latitude": -2.0,
+          "longitude": 29.375
+        },
+        {
+          "latitude": -2.0,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -2.0,
+          "longitude": 30.625
+        },
+        {
+          "latitude": -1.5,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -1.5,
+          "longitude": 30.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "SDN": {
+      "area_km2": 1877075.5,
+      "boundary_gid": 242,
+      "boundary_source": "Sudan Information Management Working Group (IMWG) 2020",
+      "candidate_cells": 504,
+      "centroid_lon_lat": [
+        30.0044,
+        16.0497
+      ],
+      "centroid_outside": false,
+      "iso2": "SD",
+      "name": "Sudan",
+      "points": [
+        {
+          "latitude": 9.0,
+          "longitude": 23.75
+        },
+        {
+          "latitude": 10.0,
+          "longitude": 29.375
+        },
+        {
+          "latitude": 11.5,
+          "longitude": 35.0
+        },
+        {
+          "latitude": 15.5,
+          "longitude": 23.125
+        },
+        {
+          "latitude": 16.0,
+          "longitude": 30.0
+        },
+        {
+          "latitude": 16.5,
+          "longitude": 36.875
+        },
+        {
+          "latitude": 21.5,
+          "longitude": 25.0
+        },
+        {
+          "latitude": 22.0,
+          "longitude": 36.875
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "SEN": {
+      "area_km2": 197797.7,
+      "boundary_gid": 29,
+      "boundary_source": "GADM v2.8",
+      "candidate_cells": 54,
+      "centroid_lon_lat": [
+        -14.4699,
+        14.3589
+      ],
+      "centroid_outside": false,
+      "iso2": "SN",
+      "name": "Senegal",
+      "points": [
+        {
+          "latitude": 12.5,
+          "longitude": -16.25
+        },
+        {
+          "latitude": 12.5,
+          "longitude": -11.875
+        },
+        {
+          "latitude": 13.0,
+          "longitude": -13.75
+        },
+        {
+          "latitude": 14.5,
+          "longitude": -16.875
+        },
+        {
+          "latitude": 14.5,
+          "longitude": -14.375
+        },
+        {
+          "latitude": 15.0,
+          "longitude": -12.5
+        },
+        {
+          "latitude": 16.5,
+          "longitude": -16.25
+        },
+        {
+          "latitude": 16.5,
+          "longitude": -14.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "SLB": {
+      "area_km2": 25472.5,
+      "boundary_gid": 213,
+      "boundary_source": "GADM v2.8",
+      "candidate_cells": 7,
+      "centroid_lon_lat": [
+        159.5707,
+        -8.9022
+      ],
+      "centroid_outside": true,
+      "iso2": "SB",
+      "name": "Solomon Islands",
+      "points": [
+        {
+          "latitude": -11.5,
+          "longitude": 160.0
+        },
+        {
+          "latitude": -10.5,
+          "longitude": 161.875
+        },
+        {
+          "latitude": -9.5,
+          "longitude": 160.0
+        },
+        {
+          "latitude": -9.5,
+          "longitude": 161.25
+        },
+        {
+          "latitude": -8.0,
+          "longitude": 157.5
+        },
+        {
+          "latitude": -8.0,
+          "longitude": 159.375
+        },
+        {
+          "latitude": -7.0,
+          "longitude": 156.875
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "SLE": {
+      "area_km2": 72574.8,
+      "boundary_gid": 230,
+      "boundary_source": "Sierra Leone DSTI 2020",
+      "candidate_cells": 18,
+      "centroid_lon_lat": [
+        -11.7916,
+        8.5615
+      ],
+      "centroid_outside": false,
+      "iso2": "SL",
+      "name": "Sierra Leone",
+      "points": [
+        {
+          "latitude": 7.5,
+          "longitude": -12.5
+        },
+        {
+          "latitude": 7.5,
+          "longitude": -11.25
+        },
+        {
+          "latitude": 8.0,
+          "longitude": -10.625
+        },
+        {
+          "latitude": 8.5,
+          "longitude": -11.875
+        },
+        {
+          "latitude": 9.0,
+          "longitude": -13.125
+        },
+        {
+          "latitude": 9.0,
+          "longitude": -10.625
+        },
+        {
+          "latitude": 9.5,
+          "longitude": -12.5
+        },
+        {
+          "latitude": 9.5,
+          "longitude": -11.25
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "SOM": {
+      "area_km2": 635762.6,
+      "boundary_gid": 17,
+      "boundary_source": "MAP Admin 2013",
+      "candidate_cells": 166,
+      "centroid_lon_lat": [
+        45.8685,
+        6.061
+      ],
+      "centroid_outside": true,
+      "iso2": "SO",
+      "name": "Somalia",
+      "points": [
+        {
+          "latitude": -1.0,
+          "longitude": 41.25
+        },
+        {
+          "latitude": 2.5,
+          "longitude": 45.625
+        },
+        {
+          "latitude": 3.5,
+          "longitude": 41.875
+        },
+        {
+          "latitude": 6.0,
+          "longitude": 46.25
+        },
+        {
+          "latitude": 7.5,
+          "longitude": 49.375
+        },
+        {
+          "latitude": 10.0,
+          "longitude": 46.875
+        },
+        {
+          "latitude": 11.0,
+          "longitude": 43.125
+        },
+        {
+          "latitude": 11.5,
+          "longitude": 50.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "SSD": {
+      "area_km2": 632504.7,
+      "boundary_gid": 243,
+      "boundary_source": "South Sudan Information Management Working Group (IMWG) 2021",
+      "candidate_cells": 167,
+      "centroid_lon_lat": [
+        30.3262,
+        7.2908
+      ],
+      "centroid_outside": false,
+      "iso2": "SS",
+      "name": "South Sudan",
+      "points": [
+        {
+          "latitude": 4.0,
+          "longitude": 31.875
+        },
+        {
+          "latitude": 5.0,
+          "longitude": 27.5
+        },
+        {
+          "latitude": 5.0,
+          "longitude": 35.625
+        },
+        {
+          "latitude": 7.5,
+          "longitude": 30.625
+        },
+        {
+          "latitude": 8.5,
+          "longitude": 24.375
+        },
+        {
+          "latitude": 8.5,
+          "longitude": 33.75
+        },
+        {
+          "latitude": 9.5,
+          "longitude": 27.5
+        },
+        {
+          "latitude": 12.0,
+          "longitude": 33.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "STP": {
+      "area_km2": 1013.1,
+      "boundary_gid": 30,
+      "boundary_source": "GADM v2.8",
+      "candidate_cells": 0,
+      "centroid_lon_lat": [
+        6.7268,
+        0.4456
+      ],
+      "centroid_outside": true,
+      "iso2": "ST",
+      "name": "Sao Tome And Principe",
+      "points": [
+        {
+          "latitude": 0.4,
+          "longitude": 6.7
+        }
+      ],
+      "smaller_than_one_power_cell": true
+    },
+    "TCD": {
+      "area_km2": 1269217.5,
+      "boundary_gid": 32,
+      "boundary_source": "GADM v2.8",
+      "candidate_cells": 338,
+      "centroid_lon_lat": [
+        18.6613,
+        15.3402
+      ],
+      "centroid_outside": false,
+      "iso2": "TD",
+      "name": "Chad",
+      "points": [
+        {
+          "latitude": 8.0,
+          "longitude": 15.625
+        },
+        {
+          "latitude": 10.0,
+          "longitude": 21.25
+        },
+        {
+          "latitude": 14.0,
+          "longitude": 13.75
+        },
+        {
+          "latitude": 15.5,
+          "longitude": 18.75
+        },
+        {
+          "latitude": 18.5,
+          "longitude": 15.625
+        },
+        {
+          "latitude": 19.5,
+          "longitude": 23.75
+        },
+        {
+          "latitude": 20.5,
+          "longitude": 19.375
+        },
+        {
+          "latitude": 23.0,
+          "longitude": 15.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "TGO": {
+      "area_km2": 57048.3,
+      "boundary_gid": 18,
+      "boundary_source": "MAP Admin 2013",
+      "candidate_cells": 15,
+      "centroid_lon_lat": [
+        0.979,
+        8.5291
+      ],
+      "centroid_outside": false,
+      "iso2": "TG",
+      "name": "Togo",
+      "points": [
+        {
+          "latitude": 6.5,
+          "longitude": 1.25
+        },
+        {
+          "latitude": 7.5,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 7.5,
+          "longitude": 1.25
+        },
+        {
+          "latitude": 8.0,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 8.5,
+          "longitude": 1.25
+        },
+        {
+          "latitude": 9.5,
+          "longitude": 0.625
+        },
+        {
+          "latitude": 10.0,
+          "longitude": 1.25
+        },
+        {
+          "latitude": 10.5,
+          "longitude": 0.625
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "THA": {
+      "area_km2": 516209.7,
+      "boundary_gid": 233,
+      "boundary_source": "Royal Thai Survey Department 2019",
+      "candidate_cells": 137,
+      "centroid_lon_lat": [
+        101.0159,
+        15.1194
+      ],
+      "centroid_outside": false,
+      "iso2": "TH",
+      "name": "Thailand",
+      "points": [
+        {
+          "latitude": 6.0,
+          "longitude": 101.875
+        },
+        {
+          "latitude": 10.0,
+          "longitude": 98.75
+        },
+        {
+          "latitude": 14.5,
+          "longitude": 105.0
+        },
+        {
+          "latitude": 15.0,
+          "longitude": 101.25
+        },
+        {
+          "latitude": 16.5,
+          "longitude": 98.75
+        },
+        {
+          "latitude": 17.5,
+          "longitude": 104.375
+        },
+        {
+          "latitude": 19.0,
+          "longitude": 101.25
+        },
+        {
+          "latitude": 19.5,
+          "longitude": 98.125
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "TZA": {
+      "area_km2": 945042.2,
+      "boundary_gid": 244,
+      "boundary_source": "Tanzania NBS 2020",
+      "candidate_cells": 250,
+      "centroid_lon_lat": [
+        34.8212,
+        -6.2629
+      ],
+      "centroid_outside": false,
+      "iso2": "TZ",
+      "name": "Tanzania",
+      "points": [
+        {
+          "latitude": -11.5,
+          "longitude": 35.0
+        },
+        {
+          "latitude": -10.5,
+          "longitude": 40.0
+        },
+        {
+          "latitude": -9.0,
+          "longitude": 32.5
+        },
+        {
+          "latitude": -6.5,
+          "longitude": 35.0
+        },
+        {
+          "latitude": -6.0,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -6.0,
+          "longitude": 39.375
+        },
+        {
+          "latitude": -2.0,
+          "longitude": 35.625
+        },
+        {
+          "latitude": -1.0,
+          "longitude": 31.25
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "UGA": {
+      "area_km2": 242576.3,
+      "boundary_gid": 231,
+      "boundary_source": "Uganda Bureau of Statistics (UBOS) 2020",
+      "candidate_cells": 60,
+      "centroid_lon_lat": [
+        32.391,
+        1.2796
+      ],
+      "centroid_outside": false,
+      "iso2": "UG",
+      "name": "Uganda",
+      "points": [
+        {
+          "latitude": -1.0,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -0.5,
+          "longitude": 31.875
+        },
+        {
+          "latitude": -0.5,
+          "longitude": 33.75
+        },
+        {
+          "latitude": 1.0,
+          "longitude": 30.625
+        },
+        {
+          "latitude": 1.5,
+          "longitude": 32.5
+        },
+        {
+          "latitude": 1.5,
+          "longitude": 34.375
+        },
+        {
+          "latitude": 3.5,
+          "longitude": 31.25
+        },
+        {
+          "latitude": 3.5,
+          "longitude": 34.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "YEM": {
+      "area_km2": 455142.4,
+      "boundary_gid": 42,
+      "boundary_source": "GAUL 2015",
+      "candidate_cells": 121,
+      "centroid_lon_lat": [
+        47.5932,
+        15.9048
+      ],
+      "centroid_outside": false,
+      "iso2": "YE",
+      "name": "Yemen",
+      "points": [
+        {
+          "latitude": 12.5,
+          "longitude": 54.375
+        },
+        {
+          "latitude": 13.0,
+          "longitude": 45.0
+        },
+        {
+          "latitude": 15.5,
+          "longitude": 42.5
+        },
+        {
+          "latitude": 15.5,
+          "longitude": 50.625
+        },
+        {
+          "latitude": 16.0,
+          "longitude": 47.5
+        },
+        {
+          "latitude": 17.0,
+          "longitude": 45.0
+        },
+        {
+          "latitude": 17.5,
+          "longitude": 52.5
+        },
+        {
+          "latitude": 18.5,
+          "longitude": 49.375
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    },
+    "ZMB": {
+      "area_km2": 753878.6,
+      "boundary_gid": 246,
+      "boundary_source": "GRID3 2020",
+      "candidate_cells": 202,
+      "centroid_lon_lat": [
+        27.7937,
+        -13.4586
+      ],
+      "centroid_outside": false,
+      "iso2": "ZM",
+      "name": "Zambia",
+      "points": [
+        {
+          "latitude": -17.5,
+          "longitude": 26.875
+        },
+        {
+          "latitude": -16.5,
+          "longitude": 22.5
+        },
+        {
+          "latitude": -14.0,
+          "longitude": 31.875
+        },
+        {
+          "latitude": -13.5,
+          "longitude": 27.5
+        },
+        {
+          "latitude": -13.0,
+          "longitude": 23.75
+        },
+        {
+          "latitude": -11.5,
+          "longitude": 30.0
+        },
+        {
+          "latitude": -10.0,
+          "longitude": 33.125
+        },
+        {
+          "latitude": -9.0,
+          "longitude": 28.75
+        }
+      ],
+      "smaller_than_one_power_cell": false
+    }
+  }
+}
