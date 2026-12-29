@@ -88,6 +88,23 @@ AMPLIFICATION_TYPES: Final[frozenset[str]] = frozenset(
     {"Pfmdr1 amplifications", "Pfplasmepsin 2-3 amplifications"}
 )
 
+#: What each gene is *measured as* in this download, in the knowledge base's own
+#: ``mutation_kind`` vocabulary.  Derived from :data:`MM_TYPE_TO_GENE` and
+#: :data:`AMPLIFICATION_TYPES` rather than written out, so a download that starts carrying
+#: ``pfmdr1`` point mutations changes this map by changing those.
+#:
+#: This exists because a frequency table keyed by *gene* cannot say which kind of change it
+#: counted, and the knowledge base grades the same gene by different kinds for different
+#: drugs: ``pfmdr1`` copy number is mefloquine's marker, while lumefantrine and amodiaquine
+#: are graded against ``pfmdr1`` **point mutations**, which this download does not carry at
+#: all.  :func:`dse.decision.assemble.resolve_component_marker` takes this map and refuses
+#: the mismatch; without it the gene symbol matches and one drug's marker silently stands
+#: in for another's.  ``docs/REVIEW_PR8.md`` records the back-test that did exactly that.
+MEASURED_MUTATION_KIND: Final[dict[str, str]] = {
+    gene: ("copy_number_amplification" if mm_type in AMPLIFICATION_TYPES else "point_mutation")
+    for mm_type, gene in MM_TYPE_TO_GENE.items()
+}
+
 #: The whole of the ``Pfcrt K76T`` vocabulary is ``{"WT", "Pfcrt"}``: the survey reports
 #: presence of the K76T mutant, and names it after the gene.  Spelling it ``K76T`` is what
 #: lets it join to the knowledge base, which grades the codon, not the gene.
