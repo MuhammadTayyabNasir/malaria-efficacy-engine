@@ -19,7 +19,12 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "src"))
 
 from dse.decision.assemble import AssemblyError
-from dse.evaluation.backtest import assemble_arms, readable_components, run_backtest
+from dse.evaluation.backtest import (
+    DEFAULT_LOOK_BACK_YEARS,
+    assemble_arms,
+    readable_components,
+    run_backtest,
+)
 from dse.ingest.who_threats_map import (
     MEASURED_MUTATION_KIND,
     build_wild_type_fractions,
@@ -39,6 +44,11 @@ RUNS = (
 #: Extra splits, to show whether the answer turns over between arbitrary fold assignments.
 #: One split reported to five decimal places is a number; eight is a result.
 SEEDS = (0, 1, 2, 7, 13, 42, 99, 2026)
+
+#: Look-backs reported beside the default so the bound can be seen rather than trusted.
+#: ``None`` is unbounded in practice -- the download's oldest usable ``pfk13`` survey is
+#: 1993, so a 40-year look-back admits every one of them.
+LOOK_BACKS = (3, DEFAULT_LOOK_BACK_YEARS, 40)
 
 
 def main() -> int:
@@ -79,20 +89,47 @@ def _report(efficacy, wild_type, kb, therapy, drugs) -> None:  # type: ignore[no
     genes, inverted = _resolve(kb, therapy, drugs)
     if not genes:
         return
-    table = assemble_arms(
-        efficacy,
-        wild_type,
-        component_genes=genes,
-        therapies=(therapy,),
-        inverted=inverted,
-    )
     print(f"  components read: {', '.join(f'{d} -> {g}' for d, g in sorted(genes.items()))}")
     print(f"  risk carried by the WILD TYPE for: {', '.join(inverted) or 'none'}")
-    print(f"arms assembled: {len(table.frame)} over {len(table.regions)} regions")
-    for reason, count in table.dropped.items():
-        print(f"  dropped, {reason}: {count}")
     print()
 
+    def build(window: str, look_back: int = DEFAULT_LOOK_BACK_YEARS):  # type: ignore[no-untyped-def]
+        return assemble_arms(
+            efficacy,
+            wild_type,
+            component_genes=genes,
+            therapies=(therapy,),
+            inverted=inverted,
+            window=window,  # type: ignore[arg-type]
+            look_back=look_back,
+        )
+
+    # The look-back sensitivity first, because the bound is a choice and the reader is
+    # entitled to see what it cost before reading any score produced under it.
+    print("prospective join by look-back (arms / patients / regions):")
+    for years in LOOK_BACKS:
+        probe = build("prospective", years)
+        print(
+            f"  {years:2d} years: {len(probe.frame):4d} arms, "
+            f"{int(probe.frame['patients'].sum()):6d} patients, {len(probe.regions):3d} regions"
+        )
+    print()
+
+    for window in ("contemporaneous", "prospective"):
+        table = build(window)
+        print("-" * 78)
+        print(table.describe_window())
+        print(
+            f"arms assembled: {len(table.frame)} over {len(table.regions)} regions, "
+            f"{int(table.frame['patients'].sum())} patients"
+        )
+        for reason, count in table.dropped.items():
+            print(f"  dropped, {reason}: {count}")
+        print()
+        _score(table)
+
+
+def _score(table) -> None:  # type: ignore[no-untyped-def]
     result = run_backtest(table, folds=5)
     print(result.describe())
     print(f"  Brier: model {result.model_brier:.6f} vs baseline {result.baseline_brier:.6f}")

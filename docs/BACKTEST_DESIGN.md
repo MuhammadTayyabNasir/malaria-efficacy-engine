@@ -12,6 +12,17 @@ Every figure below came from a command run against `data/who/`. Nothing here is 
 Take a place and a date where WHO recorded what actually happened. Hide that outcome. Give
 the framework only what was knowable **before** it. Ask: will this drug work here? Compare.
 
+> **Corrected after review, 29 December 2026.** For PR #8 and PR #12 that second sentence
+> was **not true of the code**. `_mutant_mass` averaged molecular-marker surveys over each
+> clinical arm's **own span** — every surveyed year from `year_start` to `year_end`
+> inclusive — so an arm that ran 2020–2022 was scored against the 2020, 2021 and 2022
+> surveys of its own country. At deployment, when someone asks "will this therapy work here
+> in 2027?", the 2027 surveys do not exist. The contemporaneous join measures whether local
+> genotype mixture and observed failure **move together**; it cannot measure whether one
+> **predicts** the other, and every number this document published before section 8.6 is of
+> the first kind. The lag now exists (`survey_years`, `window="prospective"`), the
+> prospective run is the headline, and section 8.6 reports both.
+
 The model is `q_c = Σ_k π_ck · φ_ck` per component, and `F = Π_c q_c` across components —
 an ACT fails only if **both** halves fail. `π` comes from Layer 3; `φ` is the probability
 that one component, alone, fails against one genotype class.
@@ -136,6 +147,12 @@ been shown to be **right**.
 
 ## 8. The result, 27 December 2026 — corrected
 
+> **Superseded in part, 29 December 2026.** Every figure in sections 8.1 to 8.5 was produced
+> by the **contemporaneous** join, which section 1 now states is a measure of association
+> rather than of prediction. They are kept unchanged, relabelled, because a result that is
+> quietly restated after a correction is how the correction gets lost. **Section 8.6 carries
+> the prospective result and it is the headline.**
+
 **This section was rewritten after review.** The figures first published here were produced
 by a configuration the architecture refuses, and they are not the result of this test. They
 are kept in `docs/REVIEW_PR8.md`, beside the measurement that disqualified them, because
@@ -163,7 +180,9 @@ failure of a two-drug therapy*. Where a row says "artemether-lumefantrine" it na
 arms were drawn on, not what was modelled.
 
 Five region-held-out folds, fitted on training countries. The refused component is printed
-with WHO's reason each run.
+with WHO's reason each run. **Both rows below are contemporaneous: each arm was scored
+against surveys inside its own span, which is association and not prediction.** Section 8.6
+reports the same two therapies under a prospective join.
 
 | arms drawn from | component modelled | arms | patients | countries | model log score | baseline log score | difference, 95% CI | model Brier | baseline Brier |
 |---|---|---:|---:|---:|---:|---:|---|---:|---:|
@@ -285,12 +304,17 @@ Supported by this test:
   country and a test that would fail if it did. Three mutations of `run_backtest` — fitting
   on the test side, scoring on the training side, pooling the baseline over everything —
   were each caught, and each passed the original suite.
-- On arms treated with artemether-lumefantrine (400) and artesunate-amodiaquine (167),
-  `pfk13` frequency **alone** is **indistinguishable** from the pooled failure rate on
-  held-out countries: both 95% intervals contain zero and the sign turns over between fold
-  assignments. The claim is about one component, not about either therapy. "This framework
-  was tested on artemether-lumefantrine" is **not** on this list and must not be written:
-  half of that therapy was never in the model.
+- On arms treated with artemether-lumefantrine (429 prospective, 400 contemporaneous) and
+  artesunate-amodiaquine (170 prospective, 167 contemporaneous), `pfk13` frequency **alone**
+  is **indistinguishable** from the pooled failure rate on held-out countries, under both
+  joins. The claim is about one component, not about either therapy. "This framework was
+  tested on artemether-lumefantrine" is **not** on this list and must not be written: half
+  of that therapy was never in the model.
+- **Prospectively**, with each arm scored only against surveys that closed before it began
+  (5-year look-back): artemether-lumefantrine −0.00029 [−0.00088, +0.00021] over 429 arms,
+  31 232 patients, 51 countries, ahead under **0 of 8** fold assignments;
+  artesunate-amodiaquine −0.00151 [−0.00404, −0.00010] over 170 arms, 13 167 patients,
+  29 countries, also 0 of 8. Section 8.6 has the detail and the look-back sensitivity.
 - Treatment failure varies between places far beyond sampling noise (81.7% and 67.6%).
 - The architecture's own refusal is load-bearing. `assemble_component` has always refused
   today's ACTs as a pair, and the one analysis that went round it produced a result six to
@@ -299,13 +323,190 @@ Supported by this test:
 Not supported, and not to be claimed:
 
 - Any accuracy, AUC or efficacy figure for "the framework".
+- **That any number in sections 8.1 to 8.5 is a prediction.** Those were produced by the
+  contemporaneous join and are measurements of association. Only section 8.6's figures were
+  produced under a window that deployment could reproduce.
+- **That the prospective run showed Layer 3 to lose**, on the strength of
+  artesunate-amodiaquine's interval excluding zero. That verdict turns over with the
+  look-back bound — undecided at two years and at forty, nominally decided at three, five and
+  eight, by between 1 × 10⁻⁵ and 1 × 10⁻⁴ — and one of its five folds rests on a bound. A
+  verdict that a choice of bound can flip is not a verdict.
 - That marker frequency is unrelated to treatment failure. The test could not decide, and
   **undemonstrated** is not **refuted**. The commonest reading of a null result — "the
   markers do not work" — is the one this test least supports, because the marker that
   section 5 measured as mattering most for 28-day failure was not in it.
-- **That Layer 3 was shown to lose.** It was not, by this test or by the first version of it.
+- **That Layer 3 was shown to lose.** It was not, by this test, by the first version of it,
+  or by the prospective run.
 
-### 8.6 What this points at next
+### 8.6 The prospective result, 29 December 2026 — the headline
+
+Sections 8.1 to 8.5 answered "do local genotype mixture and observed failure move together?"
+This section answers the question section 1 actually asked: **"given only what was knowable
+before this arm began, does Layer 3 beat the pooled rate?"**
+
+#### The look-back bound, measured before it was chosen
+
+A prospective join needs a bound, because the alternative is unbounded and the download's
+oldest usable `pfk13` survey is from 1993 — an arm beginning in 2025 would otherwise be
+scored against it. The bound was measured, not picked. Across the 417 region-years of
+`pfk13` in `data/who/`, the mean absolute change in a region's isolate-weighted mutant mass
+between two of its own surveys grows with the gap between them:
+
+| gap, years | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| pairs | 270 | 246 | 207 | 189 | 154 | 124 | 88 | 72 | 49 | 36 | 20 |
+| mean &#124;Δ mutant mass&#124; | 0.070 | 0.074 | 0.102 | 0.101 | 0.101 | 0.120 | 0.145 | 0.158 | 0.195 | 0.236 | 0.371 |
+
+Two region-years drawn from **different countries at random** differ by **0.211** on average.
+So by about a decade, a prior survey of the same place carries no more information about it
+than a survey of somewhere else entirely. Five years is the last gap whose drift stays under
+half of that no-information level (0.101 against 0.211; six years is 0.120, or 57% of it),
+and `DEFAULT_LOOK_BACK_YEARS` is 5 for that reason and no other. The result is reported at
+other bounds below so the choice can be seen rather than trusted.
+
+#### What the lag costs — nothing, in sample size
+
+This was the expected risk and it did not happen. **More arms survive the prospective join
+than the contemporaneous one**, because a region surveyed in 2016 and 2017 but not in 2020
+can score a 2020 arm prospectively and cannot score it contemporaneously:
+
+| | contemporaneous | prospective, 5-year | prospective − contemporaneous |
+|---|---:|---:|---:|
+| **Artemether-lumefantrine** | | | |
+| arms | 400 | **429** | +29 |
+| patients | 28 694 | **31 232** | +2 538 |
+| countries | 49 | **51** | +2 |
+| dropped, no survey | 171 | 142 | −29 |
+| **Artesunate-amodiaquine** | | | |
+| arms | 167 | **170** | +3 |
+| patients | 13 410 | **13 167** | −243 |
+| countries | 30 | **29** | −1 |
+| dropped, no survey | 60 | 57 | −3 |
+
+The two samples are **not nested**: 371 of the 400 AL arms are in both, 29 are
+contemporaneous-only and 58 prospective-only; for ASAQ, 142 in both, 25 and 28. The two
+rows of any table here are therefore not a paired comparison, and the difference between
+their scores is not a measurement of the lag.
+
+**Identifiability clears the floor comfortably.** `dse.eval.metrics.minimum_clusters(0.05)`
+is **5**. The country-clustered bootstrap runs over **51** countries (AL) and **29** (ASAQ);
+each fold trains on 40–41 and 23–24 countries against `MINIMUM_TRAIN_REGIONS` of 5. No fold
+was skipped in either run.
+
+**The predictor itself does change.** On arms present in both joins, the prospective `π`
+differs from the contemporaneous one by 0.048 on average for AL (median 0.028, above 0.10 in
+45 of 371 arms; correlation 0.80) and by 0.060 for ASAQ (median 0.033, above 0.10 in 23 of
+142; correlation **0.58**). Prospectively the mean `π` is lower — 0.067 against 0.075, and
+0.057 against 0.062 — which is what a resistance frequency that is still rising looks like
+when it is read a year or more late.
+
+#### The result
+
+Five region-held-out folds, 4 000 country resamples, the same baseline (the training
+regions' pooled failure rate), the same seed. The artemisinin component alone; the partner
+drug is still absent for both therapies and section 8.1's warning applies unchanged.
+
+| arms drawn from | window | arms | patients | countries | model log score | baseline log score | difference, 95% CI | model Brier | baseline Brier | ahead under |
+|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| Artemether-lumefantrine | contemporaneous | 400 | 28 694 | 49 | −0.11546 | −0.11367 | −0.00179 [−0.00728, +0.00143] | 0.002077 | **0.001829** | 2 of 8 |
+| Artemether-lumefantrine | **prospective, 5 y** | 429 | 31 232 | 51 | −0.11681 | −0.11652 | **−0.00029 [−0.00088, +0.00021]** | 0.001784 | **0.001766** | **0 of 8** |
+| Artesunate-amodiaquine | contemporaneous | 167 | 13 410 | 30 | −0.08692 | −0.08750 | +0.00057 [−0.00106, +0.00287] | **0.000638** | 0.000668 | 2 of 8 |
+| Artesunate-amodiaquine | **prospective, 5 y** | 170 | 13 167 | 29 | −0.08066 | −0.07915 | **−0.00151 [−0.00404, −0.00010]** | 0.000714 | **0.000674** | **0 of 8** |
+
+**The finding is the same finding, and it is cleaner.** Prospectively, `pfk13` frequency
+alone is indistinguishable from the pooled failure rate for artemether-lumefantrine — the
+interval contains zero — and it is now ahead under **none** of the eight fold assignments
+rather than two. The sign no longer turns over: every seed returns a negative difference
+(−0.00011 to −0.00246). Where the contemporaneous run's answer was "undecided, and the sign
+is unstable", the prospective run's is "undecided, and consistently on the wrong side of
+zero by an amount too small to call".
+
+Artesunate-amodiaquine's interval excludes zero — and **that is not a decision**, for three
+measured reasons:
+
+| look-back | arms | patients | countries | difference, 95% CI | verdict |
+|---|---:|---:|---:|---|---|
+| 2 years | 138 | 10 915 | 27 | −0.00020 [−0.00099, +0.00072] | undecided |
+| 3 years | 151 | 11 830 | 27 | −0.00245 [−0.00761, −0.00011] | decided |
+| **5 years** | **170** | **13 167** | **29** | **−0.00151 [−0.00404, −0.00010]** | **decided** |
+| 8 years | 174 | 13 520 | 29 | −0.00154 [−0.00430, −0.00002] | decided |
+| 40 years (unbounded) | 174 | 13 520 | 29 | −0.00137 [−0.00366, +0.00000] | undecided |
+
+First, the verdict flips with the bound: undecided at two years and at forty, decided
+between. Second, where it is decided it is decided by 1 × 10⁻⁵ to 1 × 10⁻⁴ — the upper bound
+at eight years is −0.00002. Third, one of the five folds rests on a bound (ratio 0.06), so
+that fold's number is the bound and not an estimate. A verdict a choice of look-back can flip
+is not a verdict, and section 8.5 keeps "Layer 3 was shown to lose" on the list of things
+that must not be claimed.
+
+Artemether-lumefantrine is undecided at **every** bound measured:
+
+| look-back | arms | patients | countries | difference, 95% CI | verdict |
+|---|---:|---:|---:|---|---|
+| 2 years | 364 | 26 467 | 45 | −0.00057 [−0.00225, +0.00060] | undecided |
+| 3 years | 387 | 27 923 | 47 | −0.00085 [−0.00306, +0.00048] | undecided |
+| **5 years** | **429** | **31 232** | **51** | **−0.00029 [−0.00088, +0.00021]** | **undecided** |
+| 8 years | 454 | 33 123 | 52 | −0.00035 [−0.00087, +0.00006] | undecided |
+| 40 years (unbounded) | 455 | 33 216 | 52 | −0.00030 [−0.00074, +0.00004] | undecided |
+
+#### The fits, and the one thing that got worse
+
+```
+Artemether-lumefantrine, prospective      Artesunate-amodiaquine, prospective
+  product 0.0249  x2.37                     product 0.0149  x5.29
+  product 0.0267  x0.75                     product 0.0137  x5.37
+  product 0.0212  x2.21                     product 0.0117  x5.08
+  product 0.0222  x2.10                     product 0.0122  x5.20
+  product 0.0235  x1.80                     product 0.0150  x0.06  [AT BOUND]
+```
+
+For AL the fitted ratio collapses towards 1 — 1.80 to 2.37 against a contemporaneous 1.52 to
+8.27 — and **one fold returns 0.75, below 1**, meaning that fold's training countries read
+more `pfk13` as slightly *less* failure. Calibration degenerates with it: all 429 held-out
+arms fall into a single predicted band, [0.02, 0.05), predicted 0.0253 against observed
+0.0248. That is well calibrated and almost uninformative at the same time — the prospective
+model barely distinguishes one place from another. The contemporaneous run's over-prediction
+at the resistant end (section 8.3: predicting 11% where it saw 2%) disappears because there
+is no longer a resistant end to over-predict.
+
+ASAQ prospectively: 140 arms in [0.00, 0.02) predicting 0.0141 against 0.0156 observed, and
+30 arms in [0.02, 0.05) predicting 0.0231 against 0.0134 — a −0.0097 gap where the
+contemporaneous run had −0.0010.
+
+#### Which claim each window supports
+
+| | contemporaneous | prospective |
+|---|---|---|
+| answers | do marker frequency and failure move together, in the same place and years? | given only earlier surveys, does marker frequency predict failure? |
+| may be called | an **association** | a **prediction** |
+| AL | undecided, sign unstable across folds (2 of 8 ahead) | undecided, sign stable and negative (0 of 8 ahead) |
+| ASAQ | undecided | nominally decided against the model at 3–8 years, undecided at 2 and 40 — **not a decision** |
+| status | reported beside the headline | **the headline** |
+
+#### How the lag is held in place
+
+`survey_years(window, year_start, year_end, look_back=…)` is the only place the two windows
+differ, and `range(year_start - look_back, year_start)` is the strictness. Eleven tests in
+`tests/boundary/test_backtest.py` cover it. Because sixteen leakage tests once all passed
+against a mutated `run_backtest`, the lag was broken seven ways on purpose and the suite
+re-run each time:
+
+| mutation | tests that failed |
+|---|---:|
+| prospective window includes `year_start` (`range(…, year_start + 1)`) | 5 |
+| prospective window runs to `year_end` (the whole span leaks back in) | 6 |
+| lag removed entirely (prospective returns the contemporaneous range) | 7 |
+| look-back bound removed (`range(1900, year_start)`) | 2 |
+| a missing survey silently defaults to `0.0` instead of dropping the arm | 4 |
+| the zero-look-back guard removed | 1 |
+| the table forgets which look-back produced it | 1 |
+
+No mutation passed. `test_the_prospective_window_stops_before_the_arm_begins` fails under the
+first three, which are the three that would turn this section back into section 8.1.
+
+---
+
+### 8.7 What this points at next
 
 The premise is that *where and when* changes whether a drug works. This test says that the
 one marker the knowledge base lets it read does not carry that information on its own, and
@@ -318,8 +519,18 @@ from this download. Two routes follow, and they are different:
    a modelling one, and it is the one that would make section 1's model testable as written.
 2. **Give Layer 3 the covariates it has never had** — transmission intensity, standing water
    and vector abundance, seasonality, prior drug pressure — and re-run **this same test
-   against this same baseline**, unchanged.
+   against this same baseline**, unchanged. Re-run it **prospectively**: any covariate added
+   here must be read from before the arm began too, or the leak comes back in a new column.
+
+Section 8.6 adds a third, which it also closes off as a dead end for this download:
+
+3. **Shortening the lag will not rescue it.** The obvious hope — that the prospective result
+   is weak because a survey one to five years old is stale — is testable and was tested. At a
+   two-year look-back artemether-lumefantrine's difference is −0.00057 [−0.00225, +0.00060]
+   on 364 arms; at five it is −0.00029 [−0.00088, +0.00021] on 429. Tightening the window
+   costs sample and does not move the answer. What is missing is not recency.
 
 The test is the instrument, and it is the part worth keeping whichever way the answer turns
-out. It has now caught one error in the project's own analysis that would have been
-published as a finding, which is the only evidence that it works.
+out. It has now caught two errors in the project's own analysis that would have been
+published as findings — the wrong marker standing for the partner drug, and a
+contemporaneous join described as a prediction — which is the only evidence that it works.
