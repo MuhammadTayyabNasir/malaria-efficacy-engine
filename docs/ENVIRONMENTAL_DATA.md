@@ -659,3 +659,97 @@ Five countries are sampled at fewer than eight points because they have fewer th
 in-country cells; the first four of those are sampled at **every** cell they have. Every
 other country is eight of however many it has — eight of 609 for the DRC, which is the
 number the section above is about.
+
+## Addendum, 29 December 2026: three defects the Sonar gate and the rebuild between them found
+
+PR #10's quality gate failed on one bug, `python:S1244` at `src/dse/ingest/geography.py:184`:
+*do not perform equality checks with floating point values*, on the `if area == 0.0:` guard
+standing in front of a division by `6.0 * area` in `ring_centroid`. It was not a style
+finding, and chasing it down turned up two more.
+
+### 1. The exact-equality guard, and what it let through
+
+Auditing **all 9 626 rings** of the 52 countries' admin-0 polygons with the original
+implementation:
+
+| | rings |
+|---|---|
+| computed area exactly `0.0` — guard fired as intended | 41 |
+| **centroid outside the ring's own bounding box** | **17** |
+
+The worst was a 93-vertex Bangladesh ring spanning 0.0066° × 0.0032°, a Ganges-delta
+sandbar roughly 700 m by 350 m, whose centroid came out at **(−667.03, 409.24)**. A
+latitude of 409 is not a point on Earth. A 47-vertex neighbour gave (−630.38, 330.08), and
+two short Myanmar rings gave (65.48, 6.70) and (65.41, 6.55) — the latter two are legal
+coordinates roughly 3 700 km from the ring they claim to describe, which is the more
+dangerous shape of the same bug.
+
+The cause, measured with exact rational arithmetic rather than inferred: for the worst ring
+the **true** shoelace area is exactly `0`, while float64 computes `-1.1368683772161603e-13`.
+So `area == 0.0` never fired and the division proceeded. It is catastrophic cancellation —
+at Bangladesh's coordinates the products `x_i·y_{i+1}` are of order 2 000 while their
+difference is ~1e-13 of that. Translating to the ring's own mean before the shoelace sum
+shrinks the spurious area to `-7.110841592199851e-19`, **159 878× smaller**, but of the 17
+offenders **4 have an exactly-zero true area and 13 are real but tiny**, so translation
+alone does not make the guard correct — it only shrinks the garbage denominator.
+
+The replacement is a **validity check, not a tolerance**: translate to a local origin, keep
+the exact-zero branch, then accept the computed centroid only if it is finite *and* inside
+the ring's own bounding box, with slack expressed as a fraction of that ring's own extent.
+This needs no epsilon on an area in square degrees to be defended — a threshold right for
+São Tomé at 1 013 km² is not obviously right for the DRC — because the area centroid of a
+simple ring provably lies inside its convex hull and therefore inside its bounding box. The
+fallback is the vertex mean, which is inside the convex hull by construction.
+
+Verified against all 9 626 real rings: offenders **17 → 0**; the largest escape anywhere is
+now `1.42e-14` degrees, about **1.6 nanometres**; the worst offender now returns
+(90.17423, 22.32500), correctly inside its box; and the largest absolute latitude any ring
+centroid reports fell from **409** to **33.83**. Two rings a naive audit still flagged are
+the fallback working correctly — fully degenerate rings with zero extent in one axis, where
+the vertex mean rounds a few ULPs outside a box of no height.
+
+`ring_area_steradians` was checked and is **not** affected: it returns `-9.088e-17` on the
+zero-area sliver, because it takes longitude *differences* before multiplying and is
+therefore well-conditioned. This matters because the published `area_km2` uses it.
+
+Five tests were added, and all five were shown failing against the pre-fix guard before the
+fix was restored. Two use rings quoted verbatim from the payload rather than constructed:
+a 4-vertex Myanmar sliver 33 m across whose naive centroid is (65.48, 6.70), and the
+47-vertex Bangladeshi sandbar whose naive centroid reports latitude 330. A Hypothesis
+property asserts the convex-hull invariant over rings generated small and far from the
+origin, which is the combination that causes the cancellation.
+
+**No published coordinate moved.** The rebuild is byte-identical to the committed mapping
+in every field — 394 points, 52 regions, every centroid, area, candidate count and refusal
+unchanged — as the measured weights predicted, and now verified rather than asserted.
+
+### 2. The build script's default disagreed with the file it builds
+
+Found by rebuilding: `--points-per-region` defaulted to **6**, while the committed mapping
+and the convergence measurement that chose it are **8**. Re-running the build without
+arguments produced 299 points instead of 394 and dropped two points from 48 countries, in
+silence — a reproducibility defect worse than the one being fixed, since it made the
+published artefact unreproducible from its own script. The default is now 8, with the
+measurement recorded beside it.
+
+### 3. `payload_sha256` could never be checked
+
+Also found by rebuilding. Two GetFeature requests 94 minutes apart returned byte counts
+identical to the digit and geometry equal feature for feature, yet different digests:
+`3d5653c3…` and `765e4f37…`. GeoServer stamps `"timeStamp":"2026-12-29T11:38:40.094Z"`
+into every response, 24 characters wide, so the length never moves and the digest always
+does.
+
+That makes a digest of the literal bytes a record of a download rather than a check on a
+source: a reviewer who re-fetches cannot tell *the boundaries changed* from *the clock
+advanced*, which is the one question the field exists to answer. Both are now published —
+`payload_sha256` with a note saying what it can and cannot do, and `content_sha256` over
+the response with `timeStamp` dropped and keys sorted, together with the recipe to
+recompute it. Measured across those same two fetches, `content_sha256` was
+`e11e53dcb22265fc3c2993d6122160c2ec28b0eafe9fc89c4a1747529e2b4775` both times.
+
+**One inaccuracy is recorded and deliberately not fixed:** `payload_bytes` is
+`len(json.dumps(payload))` — 41 052 731 — which is the re-serialised length, not the 36 968 658
+bytes the server actually sent. The field is a size hint, nothing downstream reads it, and
+threading the wire length through `fetch_admin0` for a cosmetic label is not worth another
+signature change in a fix for an unrelated finding.

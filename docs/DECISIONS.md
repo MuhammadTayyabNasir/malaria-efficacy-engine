@@ -1325,3 +1325,62 @@ from one polygon and cannot disagree. Nothing rewrites a region code.
   the stand-in for standing water a mosquito actually breeds in. The honest next step is
   admin-1 region codes, which `Explorer:mapadmin_1_2022` serves on the same open WFS with no
   account, not more points per country.
+
+## D-31 — A geometric guard is a validity check, not a tolerance, and a digest that cannot be recomputed is not provenance
+
+*2026-12-29 — accepted. Follows D-30.*
+
+### The decision
+
+Three things, all found while fixing one Sonar finding (`python:S1244`) on PR #10:
+
+1. `ring_centroid` validates its result against the ring's **own bounding box** instead of
+   comparing an area to zero or to an epsilon. Slack is a fraction of the ring's own extent,
+   so no absolute threshold in square degrees has to be justified across countries that
+   differ by three orders of magnitude in size.
+2. `--points-per-region` defaults to **8**, the value the convergence measurement chose and
+   the value the committed mapping was built at.
+3. Provenance publishes **two** digests: `payload_sha256`, which records what arrived, and
+   `content_sha256`, computed over the response with GeoServer's `timeStamp` removed, which
+   is the one a reviewer can recompute.
+
+### Why
+
+An exact comparison with `0.0` is the wrong test for "is this division safe", and it was
+not a theoretical wrong: on real fetched boundaries it produced 17 centroids outside their
+own bounding box, one of them at latitude 409. But a tolerance would have been the wrong
+answer too — a tolerance needs a scale, and an area in square degrees has no scale that is
+right for both São Tomé and the DRC. The bounding box is not a threshold at all: the area
+centroid of a simple ring lies inside its convex hull as a matter of geometry, so testing
+containment tests validity, and the fallback (the vertex mean) is inside the hull by
+construction. Prefer an invariant to an epsilon wherever one exists.
+
+The other two are the same mistake in a different place: a claim in the artefact that the
+code did not support. A default that disagrees with the committed file means the file cannot
+be rebuilt from its own script; a digest that changes on every fetch of unchanged data means
+the field cannot answer the question it exists to answer. Both were found by *actually
+re-running the build* rather than by reading it, which is the general lesson — a build script
+that has only ever been run with arguments has never been tested.
+
+### What follows
+
+- Five tests were added, each shown failing against the pre-fix code before the fix was
+  restored, two of them driven by rings quoted verbatim from the payload rather than
+  constructed. The suite is 1 273 passed / 3 skipped / 2 xfailed at 91.85 %.
+- The rebuilt mapping is identical to the committed one in every published field. The fix
+  changed no coordinate; that was predicted from the weights and then verified.
+- `payload_bytes` is known to report the re-serialised length rather than the wire length.
+  Recorded, not fixed: nothing reads it, and the fix is another signature change.
+- **The same pattern exists elsewhere and is recorded here as a follow-up, not fixed.**
+  Grepping for exact float-zero comparisons in front of a division found three that guard a
+  *p-value*: `evaluation/statistics.py:204` and `:344`, and `eval/metrics.py:528`, each
+  `if se == 0.0:` standing in front of `z = diff / se` or `t = mean_diff / se`, where `se`
+  comes from a variance built by cancellation (`cov[0,0] + cov[1,1] - 2*cov[0,1]`). A
+  variance that is tiny rather than exactly zero does not trip the guard and yields an
+  enormous `z` and a p-value of effectively 0 — a *fabricated significant result* comparing
+  two models, which is a worse outcome than a misplaced centroid and is not detectable by
+  looking at the number. These were not touched: they are Layer 4 statistics, unrelated to
+  this change, and they need their own measurement of whether the cancellation is reachable
+  on real fold data before anyone decides what the right guard is.
+- Worth noting how this was found: a **static gate**, not a test. `ruff`, `mypy --strict`
+  and `bandit`, which this project already runs on every change, do not look for it.

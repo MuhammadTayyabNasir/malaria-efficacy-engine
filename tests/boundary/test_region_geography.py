@@ -40,6 +40,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from dse.ingest.environment import (
+    LATITUDE_MAX,
+    LATITUDE_MIN,
     REGION_CODE_MAX_LEN,
     REGION_CODE_MIN_LEN,
     GridPoint,
@@ -694,6 +696,174 @@ def test_spherical_area_of_a_known_cap_matches_the_closed_form() -> None:
     assert abs(abs(ring_area_steradians(lune)) - expected) < 1e-9
 
 
+#: A real ring from the fetched payload, quoted verbatim: one of Myanmar's 1 190 polygons
+#: in ``Explorer:mapadmin_0_2022``.  Three distinct, collinear vertices spanning 0.0003 deg
+#: -- about **33 metres** -- enclosing an area that exact rational arithmetic puts at
+#: **exactly zero**.  float64's shoelace sum makes it ``5.684e-14`` instead, which is why an
+#: ``area == 0.0`` guard does not fire, and the division that follows put its "centroid" at
+#: ``(65.48, 6.70)``: roughly **3 700 km** from a shape 33 m across.
+DEGENERATE_SLIVER_MMR = np.asarray(
+    [
+        [98.2224, 10.0429],
+        [98.2221, 10.0426],
+        [98.2223, 10.0428],
+        [98.2224, 10.0429],
+    ]
+)
+
+
+def test_a_zero_area_sliver_does_not_produce_a_centroid_thousands_of_km_away() -> None:
+    """The defect Sonar's ``python:S1244`` named on the ``area == 0.0`` guard, on real data.
+
+    This is not a style finding.  The ring's true area *is* zero, the guard tested for
+    exactly zero, and floating point put the computed area at 5.684e-14 so the guard did not
+    fire.  An exact equality was the wrong test for the condition it guarded.
+
+    Across the 52 countries' 9 626 rings this produced **17** centroids outside their own
+    bounding box, the worst a 93-vertex Bangladesh sandbar (0.0066 deg by 0.0032 deg) whose
+    centroid came out at ``(-667.03, 409.24)``.  A latitude of 409 is not a point on Earth.
+    """
+    low_lon, high_lon = 98.2221, 98.2224
+    low_lat, high_lat = 10.0426, 10.0429
+    centre_lon, centre_lat, _ = ring_centroid(DEGENERATE_SLIVER_MMR)
+    assert low_lon <= centre_lon <= high_lon, (
+        f"longitude {centre_lon} is outside the ring's own extent "
+        f"[{low_lon}, {high_lon}] -- the shoelace sum cancelled away and was divided by"
+    )
+    assert (
+        low_lat <= centre_lat <= high_lat
+    ), f"latitude {centre_lat} is outside the ring's own extent [{low_lat}, {high_lat}]"
+
+
+#: The second real ring quoted verbatim, from Bangladesh: 47 vertices spanning 0.0073 deg
+#: by 0.0026 deg of the Ganges delta, exact area **zero**, computed area ``-1.137e-13``.
+#: Only two of the 9 626 rings drove the old implementation to report a latitude that does
+#: not exist, and both are Bangladeshi sandbars; this is the shorter of the two.  The old
+#: guard put its centroid at ``(-630.38, 330.08)``.
+DEGENERATE_SLIVER_BGD = np.asarray(
+    [
+        [90.1684, 22.3284],
+        [90.1686, 22.3284],
+        [90.1687, 22.3284],
+        [90.169, 22.3284],
+        [90.1691, 22.3284],
+        [90.1693, 22.3284],
+        [90.1696, 22.3285],
+        [90.1696, 22.3285],
+        [90.1693, 22.3284],
+        [90.1691, 22.3284],
+        [90.169, 22.3284],
+        [90.1687, 22.3284],
+        [90.1686, 22.3284],
+        [90.1684, 22.3284],
+        [90.1683, 22.3284],
+        [90.1681, 22.3284],
+        [90.168, 22.3285],
+        [90.1678, 22.3286],
+        [90.1673, 22.3289],
+        [90.1668, 22.3292],
+        [90.1662, 22.3295],
+        [90.1655, 22.3299],
+        [90.1649, 22.3301],
+        [90.1644, 22.3302],
+        [90.164, 22.3303],
+        [90.1637, 22.3305],
+        [90.1636, 22.3306],
+        [90.1632, 22.3307],
+        [90.1626, 22.3309],
+        [90.1623, 22.331],
+        [90.1623, 22.331],
+        [90.1627, 22.3309],
+        [90.1632, 22.3307],
+        [90.1636, 22.3306],
+        [90.1637, 22.3305],
+        [90.164, 22.3303],
+        [90.1644, 22.3302],
+        [90.1649, 22.3301],
+        [90.1655, 22.3299],
+        [90.1662, 22.3295],
+        [90.1668, 22.3292],
+        [90.1673, 22.3289],
+        [90.1678, 22.3286],
+        [90.168, 22.3284],
+        [90.1682, 22.3284],
+        [90.1683, 22.3284],
+        [90.1684, 22.3284],
+    ]
+)
+
+
+def test_a_degenerate_ring_still_reports_a_latitude_that_exists() -> None:
+    """The cheapest possible check there is, and the old guard failed it outright.
+
+    Latitude is bounded by 90 as a matter of definition, not of tolerance, so a centroid
+    outside that range is proof rather than suspicion.  The old implementation returned
+    330.08 for this ring and 409.24 for its 93-vertex neighbour.
+
+    This test exists separately from the bounding-box one because it needs no knowledge of
+    the ring at all: anything downstream that treats a centroid as a place on Earth --
+    ``great_circle_km``, ``snap_to_power_grid``, a POWER request -- is broken by this
+    whatever the ring was.
+    """
+    _, centre_lat, _ = ring_centroid(DEGENERATE_SLIVER_BGD)
+    assert (
+        LATITUDE_MIN <= centre_lat <= LATITUDE_MAX
+    ), f"latitude {centre_lat} is not a point on Earth"
+
+
+def test_a_degenerate_ring_centroid_stays_within_the_sandbar_it_describes() -> None:
+    """And it must be in the right place, not merely a legal coordinate."""
+    centre_lon, centre_lat, _ = ring_centroid(DEGENERATE_SLIVER_BGD)
+    assert 90.1623 <= centre_lon <= 90.1696
+    assert 22.3284 <= centre_lat <= 22.3310
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    offset=st.tuples(
+        st.floats(-179.0, 179.0, allow_nan=False, allow_infinity=False),
+        st.floats(-89.0, 89.0, allow_nan=False, allow_infinity=False),
+    ),
+    scale=st.floats(1e-5, 1.0, allow_nan=False, allow_infinity=False),
+    vertices=st.lists(
+        st.tuples(
+            st.floats(0.0, 1.0, allow_nan=False, allow_infinity=False),
+            st.floats(0.0, 1.0, allow_nan=False, allow_infinity=False),
+        ),
+        min_size=3,
+        max_size=12,
+    ),
+)
+def test_a_ring_centroid_always_lies_inside_its_own_bounding_box(
+    offset: tuple[float, float], scale: float, vertices: list[tuple[float, float]]
+) -> None:
+    """The invariant, not the instance.
+
+    The area centroid of a ring lies inside its convex hull and therefore inside its
+    bounding box.  That is a mathematical fact with no tolerance in it, which is why the
+    implementation checks against the bounding box rather than against an epsilon on an
+    area in square degrees -- a threshold right for Sao Tome at 1 013 km2 is not right for
+    the DRC.
+
+    ``scale`` shrinks the ring towards degeneracy while ``offset`` pushes it away from the
+    origin, which is the combination that causes the cancellation: the products
+    ``x_i * y_(i+1)`` are of order ``|x||y|`` while their difference is far smaller.
+    """
+    offset_lon, offset_lat = offset
+    ring = np.asarray(
+        [(offset_lon + x * scale, offset_lat + y * scale) for x, y in vertices],
+        dtype=np.float64,
+    )
+    centre_lon, centre_lat, _ = ring_centroid(ring)
+    assert math.isfinite(centre_lon) and math.isfinite(centre_lat)
+    # Zero extent in an axis leaves a purely relative margin at zero, so the vertex-mean
+    # fallback can round a few ULPs outside a box of no height.  Allowing an absolute
+    # 1e-9 degrees -- about 0.1 mm -- admits that and nothing else; the failures this
+    # guards against were 757 degrees.
+    assert ring[:, 0].min() - 1e-9 <= centre_lon <= ring[:, 0].max() + 1e-9
+    assert ring[:, 1].min() - 1e-9 <= centre_lat <= ring[:, 1].max() + 1e-9
+
+
 def test_the_centroid_of_a_square_is_its_middle() -> None:
     cx, cy, area = ring_centroid(UNIT_SQUARE)
     assert (round(cx, 9), round(cy, 9)) == (0.5, 0.5)
@@ -730,6 +900,26 @@ def test_every_coordinate_can_be_traced_to_a_request(mapping: dict[str, Any]) ->
     assert len(block["payload_sha256"]) == 64
     assert block["feature_count"] == len(mapping["regions"])
     assert "built_utc" in block
+
+
+def test_the_digest_a_reviewer_can_recompute_is_published_and_is_not_the_other_one() -> None:
+    """``payload_sha256`` answers "what arrived", not "has the source moved".
+
+    GeoServer stamps ``timeStamp`` into every response, so two fetches of unchanged
+    boundaries hash differently: measured on 29 December 2026, 94 minutes apart, the
+    literal digests were ``3d5653c3...`` and ``765e4f37...`` while the content digest was
+    ``e11e53dc...`` both times and every one of the 394 points was unchanged.
+
+    A provenance field that cannot be recomputed cannot distinguish "the boundaries
+    changed" from "the clock advanced", which is the only question it is there to answer,
+    so both digests are published and the file says which is which.  The two must differ:
+    equal digests would mean the volatile key was not actually excluded.
+    """
+    block = provenance()
+    assert len(block["content_sha256"]) == 64
+    assert block["content_sha256"] != block["payload_sha256"]
+    assert "timeStamp" in block["content_sha256_recipe"]
+    assert "cannot be reproduced" in block["payload_sha256_note"]
 
 
 def test_each_country_carries_the_authority_its_boundary_came_from(

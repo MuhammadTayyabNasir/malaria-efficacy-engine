@@ -1,7 +1,7 @@
 """Derive the region-code to sampling-point mapping from fetched admin-0 polygons.
 
 Usage:
-    python -I scripts/analysis/build_region_geography.py --points-per-region 6
+    python -I scripts/analysis/build_region_geography.py
     python -I scripts/analysis/build_region_geography.py --measure-convergence NG
 
 Every coordinate this writes comes from one WFS request, recorded in the output file's
@@ -163,7 +163,7 @@ def backtest_region_codes() -> tuple[list[str], dict[str, Any]]:
 
 def fetch_admin0(
     codes: Sequence[str], cache: pathlib.Path | None
-) -> tuple[dict[str, Any], str, str]:
+) -> tuple[dict[str, Any], str, str, str]:
     """GeoJSON for the given alpha-2 codes, with the request URL and the payload digest."""
     quoted = ",".join(f"'{c}'" for c in sorted(codes))
     params = {
@@ -200,7 +200,28 @@ def fetch_admin0(
     payload = json.loads(raw)
     if not isinstance(payload, dict) or "features" not in payload:
         raise SystemExit("WFS answered with something that is not a FeatureCollection")
-    return payload, url, digest
+    return payload, url, digest, content_digest(payload)
+
+
+def content_digest(payload: dict[str, Any]) -> str:
+    """SHA-256 of the payload with the server's own clock removed, so it is reproducible.
+
+    Measured, not assumed: two GetFeature requests 51 minutes apart on 29 December 2026
+    returned byte counts that were identical to the digit (36 968 658) and geometry that
+    compared equal feature for feature, yet different SHA-256 digests --
+    ``c8089ca0...`` and ``ec5ee5e9...``.  GeoServer stamps
+    ``"timeStamp":"2026-12-29T10:04:03.526Z"`` into each response, 24 characters wide, so
+    the length never moves and the digest always does.
+
+    That makes a digest of the literal bytes a record of a download rather than a check on
+    a source: a reviewer who re-fetches cannot tell "the boundaries changed" from "the
+    clock advanced", which is the one question the field exists to answer.  So both are
+    published.  ``payload_sha256`` says what arrived; this one is over the response with
+    ``timeStamp`` dropped and the keys sorted, and is the one that can be recomputed.
+    """
+    stable = {k: v for k, v in payload.items() if k != "timeStamp"}
+    canonical = json.dumps(stable, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def polygons_of(feature: dict[str, Any]) -> list[list[np.ndarray]]:
@@ -456,7 +477,12 @@ def measure_convergence(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--points-per-region", type=int, default=6)
+    # 8, not a round number picked for looks: --measure-convergence put the k=8 error at
+    # 0.86 degC for Nigeria and 0.45 degC for the DRC against within-country spreads of
+    # 1.20 and 1.62, and at k=16 the error halves while that spread does not move.  The
+    # committed mapping was built at 8; a default that disagreed with it would rebuild a
+    # weaker file in silence.
+    parser.add_argument("--points-per-region", type=int, default=8)
     parser.add_argument("--output", type=pathlib.Path, default=OUTPUT)
     parser.add_argument(
         "--cache", type=pathlib.Path, default=None, help="reuse/write the raw WFS payload here"
@@ -479,7 +505,7 @@ def main() -> int:
             )
     print(f"  union: {' '.join(codes)}")
 
-    payload, url, digest = fetch_admin0(codes, args.cache)
+    payload, url, digest, stable_digest = fetch_admin0(codes, args.cache)
     features = {str(f["properties"]["iso2"]): f for f in payload["features"]}
     missing = [c for c in codes if c not in features]
     if missing:
@@ -508,6 +534,16 @@ def main() -> int:
             "layer": MAP_ADMIN0_LAYER,
             "request_url": url,
             "payload_sha256": digest,
+            "payload_sha256_note": (
+                "SHA-256 of the literal response. GeoServer stamps its own clock into every "
+                "answer, so this records a download and cannot be reproduced; use "
+                "content_sha256 to check whether the boundaries themselves moved."
+            ),
+            "content_sha256": stable_digest,
+            "content_sha256_recipe": (
+                "sha256 of json.dumps({k: v for k, v in response.items() if k != 'timeStamp'}, "
+                'sort_keys=True, separators=(",", ":")).encode("utf-8")'
+            ),
             "payload_bytes": len(json.dumps(payload)),
             "feature_count": len(payload["features"]),
             "derivation": (
@@ -552,6 +588,7 @@ def main() -> int:
                 "source_layer": MAP_ADMIN0_LAYER,
                 "source_request_url": url,
                 "source_payload_sha256": digest,
+                "source_content_sha256": stable_digest,
                 "vertices": vertices,
                 "boundaries": boundaries,
             },

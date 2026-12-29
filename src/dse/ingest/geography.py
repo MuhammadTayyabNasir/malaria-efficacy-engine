@@ -169,23 +169,88 @@ def ring_area_steradians(ring: NDArray[np.float64]) -> float:
     return float(terms.sum() / 2.0)
 
 
+#: Slack allowed when checking a computed centroid against its own ring's bounding box,
+#: as a fraction of that ring's own extent.  Relative, so it introduces no absolute scale:
+#: it covers rounding in the comparison itself, nothing more.  A legitimate centroid that
+#: sits exactly on a bounding-box edge -- a triangle's does not, but a degenerate-looking
+#: real shape's can -- is within about 1e-16 of it relatively, so one part in a billion is
+#: generous by seven orders of magnitude and still rejects the failures measured below.
+_CENTROID_BBOX_SLACK: Final[float] = 1e-9
+
+
 def ring_centroid(ring: NDArray[np.float64]) -> tuple[float, float, float]:
     """Planar area centroid of a ``(lon, lat)`` ring, with the signed planar area.
 
     Planar in degrees, deliberately.  The centroid is only ever used as the *starting
-    point* of farthest-point sampling, and every candidate it picks from is a real
-    in-country grid cell, so the projection error cannot put a published point anywhere a
-    polygon does not contain.  It is not published as "the centre" of anything.
+    point* of farthest-point sampling and as a per-polygon weight, and every candidate it
+    picks from is a real in-country grid cell, so the projection error cannot put a
+    published point anywhere a polygon does not contain.  It is not published as "the
+    centre" of anything.
+
+    Why this is not a plain shoelace divided by a plain area
+    -------------------------------------------------------
+    Because that was wrong on the real data, and silently.  Of the 9 626 rings in the 52
+    countries' admin-0 polygons, **17 produced a centroid outside their own bounding box**;
+    the worst was a 93-vertex Bangladesh sandbar spanning 0.0066 deg by 0.0032 deg -- about
+    700 m by 350 m in the Ganges delta -- whose centroid came out at
+    ``(-667.03, 409.24)``.  A latitude of 409 is not a point on Earth.
+
+    Two separate things were wrong, and both are fixed here:
+
+    1. **Catastrophic cancellation.**  The products ``x_i * y_(i+1)`` are of order
+       ``|x||y|`` -- about 2 000 at Bangladesh's coordinates -- while their difference, for
+       a sliver, is around 1e-13 of that.  Computing the sum about the ring's own centre
+       instead of about ``(0, 0)`` removes it: on that ring the shoelace sum goes from
+       ``-1.137e-13`` to ``-7.111e-19``, **159 878 times smaller**, against a true area that
+       exact rational arithmetic puts at **exactly 0**.  The formula is translation
+       invariant in exact arithmetic, so this changes no correct answer.
+    2. **An exact equality guarding a division.**  The previous guard was ``area == 0.0``.
+       The true area of that ring *is* zero and the computed one was ``-1.137e-13``, so the
+       guard did not fire and the division went ahead.  That is ``python:S1244`` in Sonar's
+       terms, and it is not a style preference here: the exact comparison was the wrong
+       test for the condition it guarded, and four of the seventeen offenders have an
+       exactly-zero true area that float64 never reports as zero.
+
+    The replacement is a **validity check, not a tolerance**.  The area centroid of a simple
+    ring lies inside its convex hull and therefore inside its bounding box; a result outside
+    it, or not finite, is *proof* that the sum cancelled away rather than a number to be
+    trusted.  No epsilon on an area in square degrees has to be justified, which matters
+    because a threshold right for Sao Tome at 1 013 km2 is not right for the DRC.
+
+    When the result is unusable the vertex mean is returned, which is always inside the
+    convex hull -- the same fallback the exact-zero branch already took.
     """
     closed = _closed(np.asarray(ring, dtype=np.float64))
     x, y = closed[:, 0], closed[:, 1]
-    cross = x[:-1] * y[1:] - x[1:] * y[:-1]
+
+    origin_x = float(x.mean())
+    origin_y = float(y.mean())
+    local_x = x - origin_x
+    local_y = y - origin_y
+    cross = local_x[:-1] * local_y[1:] - local_x[1:] * local_y[:-1]
     area = float(cross.sum() / 2.0)
+
+    # Always inside the convex hull, so it is a safe answer whenever the real one is not.
+    fallback = (float(x[:-1].mean()), float(y[:-1].mean()), area)
     if area == 0.0:
-        return float(x[:-1].mean()), float(y[:-1].mean()), 0.0
-    cx = float(((x[:-1] + x[1:]) * cross).sum() / (6.0 * area))
-    cy = float(((y[:-1] + y[1:]) * cross).sum() / (6.0 * area))
-    return cx, cy, area
+        return fallback
+
+    centre_x = float(((local_x[:-1] + local_x[1:]) * cross).sum() / (6.0 * area)) + origin_x
+    centre_y = float(((local_y[:-1] + local_y[1:]) * cross).sum() / (6.0 * area)) + origin_y
+    if not (math.isfinite(centre_x) and math.isfinite(centre_y)):
+        return fallback
+
+    low_x, high_x = float(x.min()), float(x.max())
+    low_y, high_y = float(y.min()), float(y.max())
+    slack_x = (high_x - low_x) * _CENTROID_BBOX_SLACK
+    slack_y = (high_y - low_y) * _CENTROID_BBOX_SLACK
+    inside_own_extent = (
+        low_x - slack_x <= centre_x <= high_x + slack_x
+        and low_y - slack_y <= centre_y <= high_y + slack_y
+    )
+    if not inside_own_extent:
+        return fallback
+    return centre_x, centre_y, area
 
 
 def points_in_ring(
