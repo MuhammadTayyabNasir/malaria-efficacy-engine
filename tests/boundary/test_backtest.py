@@ -15,12 +15,14 @@ import pandas as pd
 import pytest
 
 from dse.evaluation.backtest import (
+    DEFAULT_LOOK_BACK_YEARS,
     assemble_arms,
     calibration_table,
     fit_failure_model,
     predict_failure,
     region_folds,
     run_backtest,
+    survey_years,
 )
 
 pytestmark = pytest.mark.boundary
@@ -178,6 +180,169 @@ def test_an_arm_with_no_survey_in_its_span_is_dropped_and_counted() -> None:
     table = assemble_arms(efficacy, wild, component_genes={"a": "pfk13"}, therapies=("AL",))
     assert len(table.frame) == 1
     assert table.dropped["no survey in the arm's own span"] == 1
+
+
+# ------------------------------------------------- the prospective window cannot see ahead
+#
+# These are the tests for the examiner's rank-one finding: ``_mutant_mass`` averaged surveys
+# over the clinical arm's own span, so an arm beginning in 2020 was scored against surveys
+# *from* 2020.  At deployment those surveys do not exist.  Every test below is written so
+# that it fails if the strictness of ``year < year_start`` is weakened, and each one was run
+# against a deliberately broken selector before being committed; `docs/BACKTEST_DESIGN.md`
+# section 8.6 records which failed and how many.
+
+
+def test_the_prospective_window_stops_before_the_arm_begins() -> None:
+    """The whole finding, at the one line that decides it.
+
+    If ``survey_years`` ever returns ``year_start`` for the prospective window -- the
+    one-character change from ``range(..., year_start)`` to ``range(..., year_start + 1)``
+    -- then an arm is scored against a survey that had not closed when the question was
+    asked, and every number downstream becomes an association presented as a prediction.
+    """
+    window = survey_years("prospective", 2020, 2024, look_back=5)
+    assert max(window) == 2019, "the arm's own start year is visible to the prospective window"
+    assert 2020 not in window
+    for year in range(2020, 2030):
+        assert year not in window, f"{year} is at or after the arm's start and must be invisible"
+
+
+def test_the_prospective_window_ignores_the_arms_whole_span() -> None:
+    """``year_end`` is accepted and must stay unused: the span is what the window excludes."""
+    assert survey_years("prospective", 2020, 2020) == survey_years("prospective", 2020, 2029)
+
+
+def test_the_prospective_window_is_bounded_at_the_look_back() -> None:
+    window = survey_years("prospective", 2020, 2020, look_back=5)
+    assert min(window) == 2015
+    assert 2014 not in window
+    assert len(window) == 5
+
+
+def test_a_look_back_that_admits_nothing_is_refused_rather_than_dropping_every_arm() -> None:
+    """A window of zero years drops every arm and reports it as missing data."""
+    with pytest.raises(ValueError, match="admits no survey at all"):
+        survey_years("prospective", 2020, 2020, look_back=0)
+
+
+def test_an_unknown_survey_window_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown survey window"):
+        survey_years("retrospective", 2020, 2020)  # type: ignore[arg-type]
+
+
+def test_a_prospective_arm_cannot_be_scored_against_a_survey_from_its_own_start_year() -> None:
+    """The same guarantee through ``assemble_arms``, which is where it has to hold.
+
+    The only survey in range is the arm's own start year.  Contemporaneously that arm is
+    assembled; prospectively it must be dropped, because a 2020 survey is not knowable to
+    someone asking in 2020 about a trial that begins in 2020.
+    """
+    efficacy = _efficacy((("UG", 2020, 2022, 100, 0.05),))
+    wild = _wild_type((("UG", 2020, 0.30, 100),))
+    contemporaneous = assemble_arms(
+        efficacy, wild, component_genes={"a": "pfk13"}, therapies=("AL",)
+    )
+    assert len(contemporaneous.frame) == 1
+    with pytest.raises(ValueError, match="nothing to back-test"):
+        assemble_arms(
+            efficacy,
+            wild,
+            component_genes={"a": "pfk13"},
+            therapies=("AL",),
+            window="prospective",
+        )
+
+
+def test_a_prospective_arm_reads_the_year_before_and_not_the_year_itself() -> None:
+    """The boundary, with a survey on each side of it and different answers.
+
+    2019 says 0.90 mutant, 2020 says 0.10.  A prospective join must return 0.90 exactly: if
+    it returns 0.50 it averaged both, and if it returns 0.10 it read only the forbidden one.
+    """
+    efficacy = _efficacy((("UG", 2020, 2021, 100, 0.05),))
+    wild = _wild_type((("UG", 2019, 0.10, 100), ("UG", 2020, 0.90, 100)))
+    table = assemble_arms(
+        efficacy, wild, component_genes={"a": "pfk13"}, therapies=("AL",), window="prospective"
+    )
+    assert math.isclose(float(table.frame["pi_a"].iloc[0]), 0.90)
+
+
+def test_a_prospective_arm_with_no_earlier_survey_is_dropped_with_a_named_reason() -> None:
+    """Dropped for a stated reason, never handed a default.
+
+    The arm that keeps the table from being empty is the point: a bare "it raised" would
+    also pass if the window dropped everything, so one arm must survive and the other must
+    be counted under a reason naming the look-back.
+    """
+    efficacy = _efficacy((("UG", 2020, 2020, 100, 0.05), ("KE", 2020, 2020, 100, 0.05)))
+    wild = _wild_type((("UG", 2018, 0.30, 100), ("KE", 2020, 0.30, 100)))
+    table = assemble_arms(
+        efficacy, wild, component_genes={"a": "pfk13"}, therapies=("AL",), window="prospective"
+    )
+    assert list(table.frame["region_code"]) == ["UG"]
+    reason = f"no survey in the {DEFAULT_LOOK_BACK_YEARS} years before the arm began"
+    assert table.dropped[reason] == 1, table.dropped
+    assert "pi_a" in table.frame.columns
+    assert not table.frame["pi_a"].isna().any(), "a dropped arm must not reappear as a default"
+
+
+def test_a_survey_older_than_the_look_back_cannot_be_reached() -> None:
+    """Unbounded look-back would score a 2025 arm against the download's 1993 surveys."""
+    efficacy = _efficacy((("UG", 2020, 2020, 100, 0.05),))
+    wild = _wild_type((("UG", 2010, 0.30, 100),))
+    with pytest.raises(ValueError, match="nothing to back-test"):
+        assemble_arms(
+            efficacy,
+            wild,
+            component_genes={"a": "pfk13"},
+            therapies=("AL",),
+            window="prospective",
+            look_back=5,
+        )
+    widened = assemble_arms(
+        efficacy,
+        wild,
+        component_genes={"a": "pfk13"},
+        therapies=("AL",),
+        window="prospective",
+        look_back=10,
+    )
+    assert len(widened.frame) == 1
+
+
+def test_a_table_carries_the_window_that_produced_it() -> None:
+    """A result labelled with the wrong window is the defect this field exists to prevent."""
+    efficacy = _efficacy((("UG", 2020, 2020, 100, 0.05),))
+    wild = _wild_type((("UG", 2018, 0.30, 100), ("UG", 2020, 0.30, 100)))
+    contemporaneous = assemble_arms(
+        efficacy, wild, component_genes={"a": "pfk13"}, therapies=("AL",)
+    )
+    prospective = assemble_arms(
+        efficacy, wild, component_genes={"a": "pfk13"}, therapies=("AL",), window="prospective"
+    )
+    assert contemporaneous.window == "contemporaneous"
+    assert contemporaneous.look_back is None
+    assert "ASSOCIATION, not prediction" in contemporaneous.describe_window()
+    assert prospective.window == "prospective"
+    assert prospective.look_back == DEFAULT_LOOK_BACK_YEARS
+    assert "prospective" in prospective.describe_window()
+
+
+def test_a_backtest_result_says_which_window_it_came_from() -> None:
+    """``describe()`` is what gets pasted into a document, so it carries the label."""
+    from dse.evaluation.backtest import ArmTable
+
+    arms = _arms(10)
+    contemporaneous = run_backtest(ArmTable(frame=arms, components=("a",), dropped={}), folds=5)
+    prospective = run_backtest(
+        ArmTable(frame=arms, components=("a",), dropped={}, window="prospective", look_back=5),
+        folds=5,
+    )
+    assert contemporaneous.window == "contemporaneous"
+    assert "association, not prediction" in contemporaneous.describe()
+    assert prospective.window == "prospective"
+    assert "PROSPECTIVE" in prospective.describe()
+    assert "5-year look-back" in prospective.describe()
 
 
 def test_a_zero_denominator_survey_cannot_stand_in_for_a_measurement() -> None:

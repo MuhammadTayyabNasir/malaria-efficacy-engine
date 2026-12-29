@@ -74,7 +74,7 @@ import math
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import Final
+from typing import Final, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -88,11 +88,14 @@ logger = logging.getLogger(__name__)
 FloatArray = npt.NDArray[np.float64]
 
 __all__ = [
+    "DEFAULT_LOOK_BACK_YEARS",
+    "SURVEY_WINDOWS",
     "ArmTable",
     "BacktestResult",
     "CalibrationBin",
     "PhiFit",
     "ScoreDifference",
+    "SurveyWindow",
     "assemble_arms",
     "calibration_table",
     "fit_failure_model",
@@ -101,12 +104,50 @@ __all__ = [
     "region_folds",
     "run_backtest",
     "score_difference",
+    "survey_years",
 ]
 
 MINIMUM_TRAIN_REGIONS: Final[int] = 5
 """Floor for a training fold, matching :func:`dse.eval.metrics.minimum_clusters` at the
 default alpha: below five clusters a percentile interval is not merely wide, it does not
 exist."""
+
+SurveyWindow = Literal["contemporaneous", "prospective"]
+"""Which surveys an arm is allowed to be scored against.
+
+``"contemporaneous"`` reads every surveyed year inside the arm's own span.  That measures
+**association**: whether local genotype mixture and observed failure move together.  It is
+not what deployment looks like, because at deployment the arm's own years have not happened
+yet.
+
+``"prospective"`` reads only surveys that closed **strictly before** the arm began, inside
+a bounded look-back.  That is the question `docs/BACKTEST_DESIGN.md` section 1 actually
+poses -- "give the framework only what was knowable before it" -- and it is the only one of
+the two whose score can be called a prediction.
+"""
+
+SURVEY_WINDOWS: Final[tuple[SurveyWindow, ...]] = ("contemporaneous", "prospective")
+
+DEFAULT_LOOK_BACK_YEARS: Final[int] = 5
+"""How far back a prospective survey may be drawn from, in years.
+
+Measured, not chosen.  Across the 417 region-years of ``pfk13`` in the committed download,
+the mean absolute change in a region's isolate-weighted mutant mass between two surveys
+grows with the gap between them: 0.070 at one year, 0.074 at two, 0.102 at three, 0.101 at
+four, 0.101 at five, then 0.120 at six, 0.145 at seven, 0.195 at nine and 0.236 at ten.
+Two region-years drawn from *different countries at random* differ by 0.211 on average --
+so by about a decade a prior survey of the same place carries no more information about it
+than a survey of somewhere else entirely.
+
+Five years is the last gap whose drift stays under half of that no-information level
+(0.101 against 0.211; six years is 0.120, or 57% of it).  The bound is therefore where a
+prior survey stops being mostly signal, and the back-test reports the answer at three years
+and unbounded beside it so the choice can be seen rather than trusted.
+
+A bound is needed at all because the alternative is unbounded: the download's oldest usable
+``pfk13`` survey is from 1993, and an arm that began in 2025 would otherwise be scored
+against it.
+"""
 
 RATIO_CEILING: Final[float] = 50.0
 """Upper bound on ``phi_mut / phi_wt``.  Not a belief about biology -- a guard against an
@@ -177,6 +218,16 @@ class ArmTable:
     frame: pd.DataFrame
     components: tuple[str, ...]
     dropped: Mapping[str, int]
+    window: SurveyWindow = "contemporaneous"
+    """Which surveys the ``pi_*`` columns were drawn from.
+
+    Carried on the table rather than left to the caller's memory because the two windows
+    answer different questions and the number they produce is reported the same way.  A
+    result labelled with the wrong one is the defect this field exists to make impossible.
+    """
+
+    look_back: int | None = None
+    """The look-back in years for a prospective table, or ``None`` when contemporaneous."""
 
     def __post_init__(self) -> None:
         required = {"region_code", "year", "therapy", "patients", "failures", "failure_rate"}
@@ -191,21 +242,77 @@ class ArmTable:
     def regions(self) -> tuple[str, ...]:
         return tuple(sorted(self.frame["region_code"].unique()))
 
+    def describe_window(self) -> str:
+        """How the ``pi_*`` columns were obtained, in words a result can be labelled with."""
+        if self.window == "contemporaneous":
+            return "contemporaneous surveys (the arm's own span) -- ASSOCIATION, not prediction"
+        return (
+            "prospective surveys (strictly before the arm began, "
+            f"{self.look_back}-year look-back)"
+        )
+
+
+def survey_years(
+    window: SurveyWindow,
+    year_start: int,
+    year_end: int,
+    *,
+    look_back: int = DEFAULT_LOOK_BACK_YEARS,
+) -> range:
+    """The years an arm beginning in ``year_start`` may be scored against.
+
+    This is the whole of the difference between measuring association and claiming
+    prediction, and it is one function so that it can be tested on its own and so that no
+    caller can half-implement it.
+
+    * ``"contemporaneous"`` -> ``year_start .. year_end`` inclusive.  785 of the download's
+      1 714 arms run over more than one calendar year, and matching on the start year alone
+      reads a study that began before resistance arrived as though it had been conducted
+      before resistance arrived.  Sound for association; it reads the arm's own years,
+      which at deployment do not exist yet.
+    * ``"prospective"`` -> ``year_start - look_back .. year_start - 1`` inclusive, and
+      **never** ``year_start`` itself.  ``year_end`` is accepted and deliberately unused:
+      an arm's own span is exactly what this window exists to keep out.
+
+    ``look_back`` of 0 or less is refused rather than quietly returning an empty window,
+    which would drop every arm and report it as missing data.
+    """
+    if window == "contemporaneous":
+        return range(year_start, year_end + 1)
+    if window == "prospective":
+        if look_back < 1:
+            raise ValueError(
+                f"a look-back of {look_back} years admits no survey at all; "
+                "a window that drops every arm is a bug, not a result"
+            )
+        # ``stop`` is ``year_start``, so ``year_start`` is excluded: the strictness of the
+        # inequality is this line, and ``test_the_prospective_window_stops_before_the_arm
+        # _begins`` fails if it becomes ``year_start + 1``.
+        return range(year_start - look_back, year_start)
+    raise ValueError(f"unknown survey window {window!r}; expected one of {SURVEY_WINDOWS}")
+
 
 def _mutant_mass(
-    table: pd.DataFrame | None, region: str, year_start: int, year_end: int
+    table: pd.DataFrame | None,
+    region: str,
+    year_start: int,
+    year_end: int,
+    *,
+    window: SurveyWindow = "contemporaneous",
+    look_back: int = DEFAULT_LOOK_BACK_YEARS,
 ) -> float | None:
-    """Isolate-weighted mutant fraction over the surveyed years inside an arm's own span.
+    """Isolate-weighted mutant fraction over the years :func:`survey_years` admits.
 
-    The span, not the start year.  785 of the download's 1 714 arms run over more than one
-    calendar year, and matching on the start year alone reads a study that began before
-    resistance arrived as though it had been conducted before resistance arrived.  An arm
-    whose span contains no surveyed year is dropped: there is nothing to check it against.
+    An arm with no admitted surveyed year is dropped: there is nothing to check it against,
+    and a default stood in for a measurement is the error this whole module is arranged
+    against.
     """
     if table is None:
         return None
     seen = [
-        (region, year) for year in range(year_start, year_end + 1) if (region, year) in table.index
+        (region, year)
+        for year in survey_years(window, year_start, year_end, look_back=look_back)
+        if (region, year) in table.index
     ]
     if not seen:
         return None
@@ -227,6 +334,8 @@ def assemble_arms(
     follow_up_days: int = 28,
     species: str = "P. falciparum",
     minimum_patients: int = 20,
+    window: SurveyWindow = "contemporaneous",
+    look_back: int = DEFAULT_LOOK_BACK_YEARS,
 ) -> ArmTable:
     """Join treatment arms to each component's local genotype mixture.
 
@@ -248,6 +357,14 @@ def assemble_arms(
     After orientation, ``pi_<component>`` is the fraction of local parasites in the class
     that **carries the risk**, whichever class that is.
 
+    ``window`` chooses **which surveys an arm may be scored against**, and it decides what
+    the resulting number is allowed to be called.  ``"contemporaneous"`` reads the arm's own
+    span and measures association; ``"prospective"`` reads only surveys that closed before
+    the arm began and is the one that answers section 1 of `docs/BACKTEST_DESIGN.md`.  The
+    default is the contemporaneous one because that is what every number published from this
+    module so far was produced by; a result from either must be labelled with
+    :meth:`ArmTable.describe_window` rather than described generically.
+
     Applying one gene to every therapy is how a first pass of this analysis
     found treatment failure *collapsing* where resistance was near fixation: the arms were
     atovaquone-proguanil, which does not act through the artemisinin pathway at all.  The
@@ -268,7 +385,11 @@ def assemble_arms(
         & (efficacy["follow_up_days"] == follow_up_days)
         & (efficacy["therapy"].isin(list(therapies)))
     ]
-    no_survey_reason = "no survey in the arm's own span"
+    no_survey_reason = (
+        "no survey in the arm's own span"
+        if window == "contemporaneous"
+        else f"no survey in the {look_back} years before the arm began"
+    )
     too_thin_reason = "below the patient floor"
     dropped = {no_survey_reason: 0, too_thin_reason: 0}
     rows: list[dict[str, object]] = []
@@ -280,7 +401,12 @@ def assemble_arms(
         masses: dict[str, float] = {}
         for component, gene in component_genes.items():
             mass = _mutant_mass(
-                by_gene.get(gene), str(arm.region_code), int(arm.year_start), int(arm.year_end)
+                by_gene.get(gene),
+                str(arm.region_code),
+                int(arm.year_start),
+                int(arm.year_end),
+                window=window,
+                look_back=look_back,
             )
             if mass is None:
                 break
@@ -306,10 +432,16 @@ def assemble_arms(
     if frame.empty:
         no_survey, too_thin = dropped[no_survey_reason], dropped[too_thin_reason]
         raise ValueError(
-            f"no arm survived the join: {no_survey} had no survey inside their own span "
+            f"no arm survived the join: {no_survey} had {no_survey_reason} "
             f"and {too_thin} fell below the patient floor, so there is nothing to back-test"
         )
-    return ArmTable(frame=frame.reset_index(drop=True), components=components, dropped=dropped)
+    return ArmTable(
+        frame=frame.reset_index(drop=True),
+        components=components,
+        dropped=dropped,
+        window=window,
+        look_back=look_back if window == "prospective" else None,
+    )
 
 
 # --------------------------------------------------------------------------------------
@@ -640,6 +772,12 @@ class BacktestResult:
     patients: int
     regions: int
     folds: int
+    window: SurveyWindow
+    """Which survey window the arms were joined on -- whether this is a prediction or not."""
+
+    look_back: int | None
+    """Look-back in years for a prospective run, ``None`` for a contemporaneous one."""
+
     model_log_score: float
     baseline_log_score: float
     model_brier: float
@@ -672,11 +810,15 @@ class BacktestResult:
             verdict = "IS INDISTINGUISHABLE FROM"
         else:
             verdict = "BEATS" if self.beats_baseline else "DOES NOT BEAT"
+        if self.window == "prospective":
+            frame = f"PROSPECTIVE ({self.look_back}-year look-back, surveys before each arm)"
+        else:
+            frame = "CONTEMPORANEOUS (the arm's own span) -- association, not prediction"
         return (
-            f"{self.arms} held-out arms, {self.patients} patients, {self.regions} regions, "
-            f"{self.folds} folds: log score {self.model_log_score:.5f} vs baseline "
-            f"{self.baseline_log_score:.5f} -- Layer 3 {verdict} the pooled rate "
-            f"({self.difference.describe()})"
+            f"{frame}: {self.arms} held-out arms, {self.patients} patients, "
+            f"{self.regions} regions, {self.folds} folds: log score "
+            f"{self.model_log_score:.5f} vs baseline {self.baseline_log_score:.5f} -- "
+            f"Layer 3 {verdict} the pooled rate ({self.difference.describe()})"
         )
 
 
@@ -714,6 +856,8 @@ def run_backtest(
         patients=int(held_out["patients"].sum()),
         regions=int(held_out["region_code"].nunique()),
         folds=len(fits),
+        window=table.window,
+        look_back=table.look_back,
         model_log_score=_log_score(model, held_out),
         baseline_log_score=_log_score(baseline, held_out),
         model_brier=_brier(model, held_out),
