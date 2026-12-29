@@ -18,6 +18,7 @@ from dse.decision import (
     EvidenceBasis,
     PhiSource,
     Provenance,
+    TherapyScope,
     assemble_component,
     decide,
 )
@@ -543,6 +544,7 @@ def test_the_join_reaches_a_decision_end_to_end(markers: pd.DataFrame) -> None:
             inchikey="BLUAFEHZUWYNDE-NNWCWBAJSA-N",
             region_code=REGION,
             year=YEAR,
+            therapy=TherapyScope.whole("Artemisinin", ("artemisinin",)),
             chemistry_score=0.93,
             components=(component,),
         ),
@@ -587,6 +589,7 @@ def test_a_high_chemistry_score_does_not_move_the_assembled_answer(
                 inchikey="BLUAFEHZUWYNDE-NNWCWBAJSA-N",
                 region_code=REGION,
                 year=YEAR,
+                therapy=TherapyScope.whole("Artemisinin", ("artemisinin",)),
                 chemistry_score=score,
                 components=(component,),
             ),
@@ -630,10 +633,17 @@ def test_a_two_component_therapy_assembles_and_multiplies_across_components(
             inchikey="ZXSQEZNORDWBGZ-UHFFFAOYSA-N",
             region_code=REGION,
             year=YEAR,
+            therapy=TherapyScope.whole(
+                "Sulfadoxine-pyrimethamine", ("sulfadoxine", "pyrimethamine")
+            ),
             chemistry_score=0.5,
             components=tuple(components),
         ),
-        policy=DecisionPolicy(),
+        # Entitled to permissiveness: the ``phi`` values here are invented and labelled
+        # ``ASSUMED`` on purpose, and what is asserted is the across-component
+        # multiplication and the labelling, never that this therapy works anywhere. The
+        # default policy refuses an assumed ``phi``, which is why this says so by name.
+        policy=DecisionPolicy(require_clinical_phi=False),
     )
 
     expected = components[0].expected_failure() * components[1].expected_failure()
@@ -665,6 +675,7 @@ def test_a_strict_policy_refuses_the_assembled_therapy_whose_phi_was_assumed(
             inchikey="BLUAFEHZUWYNDE-NNWCWBAJSA-N",
             region_code=REGION,
             year=YEAR,
+            therapy=TherapyScope.whole("Artemisinin", ("artemisinin",)),
             chemistry_score=0.93,
             components=(component,),
         ),

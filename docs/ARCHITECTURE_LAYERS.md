@@ -228,6 +228,29 @@ Three hard rules follow, and they are rules rather than guidance:
    refused at construction. `PhiSource.PREDICTED` exists only because such a value may
    arrive from someone else's model, and must be labelled when it does — not because
    anything here produces one.
+4. **A number may not wear a therapy's name when only part of the therapy was modelled.**
+   `TherapyScope` carries the declared components, the modelled ones and a reason per
+   refusal, and `modelled` plus `refused` must partition `declared` exactly. Its
+   `therapy_name` is `None` while anything is refused: the name is not withheld by
+   convention, it does not exist. `Decision` carries the scope, so there is no rendering
+   step a caller can skip and no shorter field they can print instead.
+
+Rule 4 is the one that was learned rather than designed. A regulatory assessment asked this
+framework about artemether-lumefantrine in Pakistan in 2019 and was returned 31.1%
+predicted treatment failure, against **0.000 measured in every Pakistani
+artemether-lumefantrine arm of 2017 and 2019** in this repository's own `data/who/` — 341
+patients over four arms. Lumefantrine's markers are graded `yet_to_be_validated`, so
+`assemble_component` had refused that half and the arithmetic ran on artemether alone;
+Pakistan's accepted `pfk13` alleles are at zero there, so the component's expected failure
+was `1.0 × φ_wt` and `φ_wt` was the assumed 0.311 handed straight back. The arithmetic was
+right, the inputs were as supplied, and the label was the defect.
+
+Reproduce both halves with:
+
+```bash
+python -I scripts/analysis/pakistan_regulator_check.py
+dse "Artemether-lumefantrine" PK 2019 --phi-wild-type 0.311 --phi-marker 0.759 --phi-source predicted
+```
 
 ---
 
@@ -261,7 +284,8 @@ kind of overstatement this document exists to remove.
 | **The mutant-class `phi` is still assumed** | `phi_wild_type` is now clinical (0.0162 for artemether-lumefantrine, 13 973 patients). The resistant end needs an allele near fixation *and* the therapy tested *and* enough patients, which this source does not supply, so `require_clinical_phi` still refuses an assembled therapy. See D-25. |
 | **No partner drug assembles** | WHO grades lumefantrine's and amodiaquine's markers `yet_to_be_validated`, and chloroquine and piperaquine are exposed to two genes each. So an ACT cannot be assembled as a pair from curated evidence; artemisinin's half can. Sulfadoxine–pyrimethamine is the one real combination that assembles whole. |
 | **Region-code → geography mapping** | Absent. Blocks `environment.py`, separately from the above. Route verified: MAP's open admin-0 WFS. |
-| **No serving layer** | `PredictionResponse` is declared in `contracts/schemas.py` and exercised by two test modules, and **nothing in `src/` constructs it**. |
+| **No serving layer** | `PredictionResponse` is declared in `contracts/schemas.py` and exercised by two test modules, and **nothing in `src/` constructs it**. `src/dse/cli.py` is not it: the `dse` command renders a `Decision` and its `TherapyScope` directly, and deliberately constructs no `PredictionResponse`, whose shape the row below finds wrong. |
+| ~~**The `dse` command does not exist**~~ | **Closed 29 December 2026.** `pyproject.toml` had declared `dse = "dse.cli:app"` against a missing module since before the package was first installed, so the command raised `ModuleNotFoundError`. `src/dse/cli.py` now answers for a therapy, region code and year, through `declare_unobserved_absent` → `build_marker_frequencies` → `assemble_therapy` → `decide`. It mostly refuses, and says why. |
 | **`PredictionResponse`'s shape is now wrong** | It promises one `efficacy_probability` with `epidemiological_attributions` beside `chemical_attributions` — a single blended number of exactly the kind this document finds the framework cannot compute. It predates the layer wall and needs redesigning around Layer 4's three outcomes, not filling in. |
 | **`src/dse/explain/` is empty** | No applicability domain in production, no per-prediction uncertainty. |
 | **The identity-hidden back-test** | Not run. Per `docs/PRIOR_ART_GEOSPATIAL.md`, still the only honest validation of the contribution. |

@@ -143,6 +143,17 @@ RDKit, XGBoost and SHAP come with the base install. Deep models are optional:
 pip install -e ".[deep]"
 ```
 
+## Ask it a question
+
+```bash
+dse "Artemether-lumefantrine" PK 2019 --phi-wild-type 0.311 --phi-marker 0.759 --phi-source predicted
+```
+
+Expect a refusal more often than a number, and read the label rather than the figure. The
+command above withholds: lumefantrine's markers are graded `yet_to_be_validated` so only
+artemether is modelled, and the `φ` supplied is predicted rather than observed. Both guards
+are on by default and each has a flag that names what turning it off admits.
+
 ## Run the tests
 
 ```bash
@@ -170,6 +181,7 @@ src/dse/              the generic engine — knows nothing about malaria
   mechanism/          layer 2: the curated resistance-marker knowledge base
   explain/            EMPTY STUB — no applicability domain, no per-prediction uncertainty
   pipeline/           stage orchestration as an explicit state machine
+  cli.py              the `dse` command: layer 4's outcome for a therapy, region and year
 src/malaria/          DEAD — superseded by src/dse/studies/malaria_falciparum.py
 kaggle/               notebooks that run the heavy stages
 tests/                unit, boundary, fsm, markov, property, integration

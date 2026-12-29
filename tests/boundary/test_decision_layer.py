@@ -20,6 +20,7 @@ import pytest
 
 import dse
 from dse.decision import (
+    ComponentRefusal,
     Decision,
     DecisionInputs,
     DecisionPolicy,
@@ -29,6 +30,7 @@ from dse.decision import (
     Provenance,
     ResponseCurve,
     TherapyComponent,
+    TherapyScope,
     decide,
 )
 
@@ -76,11 +78,39 @@ def _inputs(
     *,
     components: tuple[TherapyComponent, ...],
     chemistry_score: float = 0.9,
+    therapy: TherapyScope | None = None,
 ) -> DecisionInputs:
+    """Inputs whose therapy scope accounts for exactly the components given.
+
+    Most tests here are about the arithmetic or the refusals and not about labelling, so
+    the scope defaults to a whole therapy over the components passed.  A test that is about
+    labelling supplies its own.
+    """
+    names = tuple(item.name for item in components)
+    if therapy is None:
+        therapy = (
+            TherapyScope.whole("-".join(names), names)
+            if names
+            # A drug nobody has characterised has a therapy name and no modelled component,
+            # so its scope declares the one component and refuses it. That is the state
+            # itself, not a workaround for it.
+            else TherapyScope(
+                therapy="Uncharacterised monotherapy",
+                declared=("the compound",),
+                modelled=(),
+                refused=(
+                    ComponentRefusal(
+                        name="the compound",
+                        reason="no therapy component is characterised for it",
+                    ),
+                ),
+            )
+        )
     return DecisionInputs(
         inchikey="WHOCARESAAAAAA-UHFFFAOYSA-N",
         region_code="UGA",
         year=2024,
+        therapy=therapy,
         chemistry_score=chemistry_score,
         components=components,
     )
@@ -434,7 +464,11 @@ def test_an_imputed_frequency_is_used_but_marked() -> None:
                     provenance=Provenance.IMPUTED,
                 ),
             )
-        )
+        ),
+        # Entitled to permissiveness: this test is about the *flag*, not the policy. An
+        # imputed frequency is refused by default since the DRAP assessment, so asking
+        # whether an answer carries ``rests_on_imputed`` requires an answer to exist.
+        policy=DecisionPolicy(require_measured_resistance=False),
     )
 
     assert decision.answered
@@ -605,7 +639,11 @@ def test_a_decision_resting_on_a_predicted_phi_says_so() -> None:
                     phi_source=PhiSource.PREDICTED,
                 ),
             )
-        )
+        ),
+        # Entitled to permissiveness for the same reason as the imputed-frequency test
+        # above: a predicted phi is refused by default, and this asserts that an answer
+        # resting on one is *marked*, which needs an answer.
+        policy=DecisionPolicy(require_clinical_phi=False),
     )
     assert decision.answered
     assert decision.rests_on_predicted_phi
@@ -639,14 +677,42 @@ def test_a_strict_policy_refuses_a_phi_that_was_not_observed() -> None:
     assert "measured treatment-failure rate" in decision.withheld
 
 
-def test_the_strict_policy_is_off_by_default_because_the_reference_values_are_mixed() -> None:
-    """The published table is partly model-inferred and partly adjusted by hand.
+def test_both_strict_policies_are_on_by_default_so_that_not_choosing_refuses() -> None:
+    """The DRAP regulatory assessment's condition 3, asserted on the defaults themselves.
 
-    Requiring purely clinical values by default would refuse the very case this layer is
-    tested against, so the flag exists and is off.  ``docs/FAILURE_RESPONSE_CURVE.md``
-    section 3.1 records how the table was assembled.
+    Both flags were off, so the configuration that answers was what a caller got for not
+    choosing and the configuration that refuses had to be asked for. For a layer whose
+    output is a treatment-failure probability that is the wrong way round. An imputed
+    frequency and a non-clinical ``phi`` are now each refused unless the caller says in
+    their own code that they accept it.
+
+    What this costs is visible two tests up and in the imputed-frequency test: exactly two
+    tests in this module now pass a permissive policy by name, both of them asserting that
+    a *flag* is set rather than that an answer may be given. Nothing that reproduces a
+    published figure needed loosening, because those reproductions supply clinical ``phi``
+    over measured frequencies already.
     """
-    assert DecisionPolicy().require_clinical_phi is False
+    assert DecisionPolicy().require_clinical_phi is True
+    assert DecisionPolicy().require_measured_resistance is True
+
+    predicted = _component(
+        "artemisinin",
+        resistant_fraction=0.2,
+        phi_wt=ART_WT,
+        phi_res=ART_RES,
+        phi_source=PhiSource.PREDICTED,
+    )
+    imputed = _component(
+        "artemisinin",
+        resistant_fraction=0.2,
+        phi_wt=ART_WT,
+        phi_res=ART_RES,
+        provenance=Provenance.IMPUTED,
+    )
+    for component in (predicted, imputed):
+        assert not decide(_inputs(components=(component,))).answered
+    # A clinical phi over measured frequencies still answers under the default: the
+    # reversal refuses unobserved inputs, not every input.
     assert decide(_inputs(components=(_ART,))).answered
 
 
@@ -681,3 +747,71 @@ def test_no_predicted_phi_is_produced_because_the_conversion_is_ill_posed() -> N
         if "PhiSource.PREDICTED" in path.read_text(encoding="utf-8") and path.name != "combine.py"
     )
     assert producers == [], f"a predicted phi is now produced by {producers}"
+
+
+# --- a result may not wear a therapy's name when only part of the therapy was modelled ---
+
+
+def test_a_therapy_name_cannot_be_attached_to_an_incomplete_component_set() -> None:
+    """The defect that produced a 31-point error presented as an AL prediction.
+
+    Lumefantrine's markers are graded ``yet_to_be_validated``, so ``assemble_component``
+    refuses that half and only artemether is modelled.  The regulatory assessment received
+    the artemether-only figure under the name "Artemether-lumefantrine".  A scope that
+    declares both components and models one must therefore have **no therapy name at all**:
+    the name is not withheld by convention, it does not exist.
+    """
+    scope = TherapyScope(
+        therapy="Artemether-lumefantrine",
+        declared=("artemether", "lumefantrine"),
+        modelled=("artemether",),
+        refused=(
+            ComponentRefusal(
+                name="lumefantrine",
+                reason="its markers are graded ['yet_to_be_validated']",
+            ),
+        ),
+    )
+    assert scope.complete is False
+    assert scope.therapy_name is None
+    assert "Artemether-lumefantrine" not in scope.label
+    assert "artemether component only" in scope.label
+    assert "lumefantrine refused" in scope.label
+    assert "yet_to_be_validated" in scope.label
+
+
+def test_a_scope_whose_refusals_do_not_account_for_the_therapy_is_refused() -> None:
+    """``modelled`` and ``refused`` must partition ``declared``, with nothing unexplained.
+
+    Without this a caller could declare both components, model one, refuse none, and
+    present a complete therapy name over a partial result -- the same error by another
+    route.
+    """
+    with pytest.raises(ValueError, match="does not account for"):
+        TherapyScope(
+            therapy="Artemether-lumefantrine",
+            declared=("artemether", "lumefantrine"),
+            modelled=("artemether",),
+            refused=(),
+        )
+
+
+def test_a_decision_carries_the_scope_so_a_caller_cannot_drop_the_labelling() -> None:
+    """The label is on the result, not on a rendering step a caller may skip."""
+    scope = TherapyScope(
+        therapy="Artemisinin-lumefantrine",
+        declared=("artemisinin", "lumefantrine"),
+        modelled=("lumefantrine",),
+        refused=(ComponentRefusal(name="artemisinin", reason="no usable marker"),),
+    )
+    # ``_ART`` is the artemisinin component, which is the half this scope says was refused.
+    with pytest.raises(ValueError, match="may not describe a different set of components"):
+        _inputs(components=(_ART,), therapy=scope)
+
+
+def test_a_whole_therapy_keeps_its_name() -> None:
+    """The restriction bites only on partial results; a complete one reads normally."""
+    scope = TherapyScope.whole("Sulfadoxine-pyrimethamine", ("sulfadoxine", "pyrimethamine"))
+    assert scope.complete is True
+    assert scope.therapy_name == "Sulfadoxine-pyrimethamine"
+    assert scope.label == "Sulfadoxine-pyrimethamine"
