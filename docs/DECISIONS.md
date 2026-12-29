@@ -1226,3 +1226,181 @@ drug's marker answers for another's with nothing raised anywhere.
 - A new Layer 3 source declares its measured kinds in the same shape or it is not joined.
 - Refusals are printed, with WHO's own reason, rather than being a silent empty result. "No
   readable marker" is an output of this framework, not a failure of it.
+
+## D-30 — Sampling geography is derived from fetched polygons, refuses what it cannot defend, and says what averaging costs
+
+**Date:** 2026-12-29
+**Status:** accepted
+
+### The decision
+
+`src/dse/ingest/environment.py` requires the caller to supply sampling points per region and
+refuses unknown region codes. That requirement stands. What is added is the mapping it was
+waiting for, and three rules about how a coordinate may get into this repository:
+
+1. **Every coordinate is derived from a polygon that was fetched, and the request is
+   recorded.** `data/geography/region_sampling_points.json` carries the WFS request URL, the
+   SHA-256 of the 36 968 658-byte payload, the feature count and the derivation rule in
+   words. No coordinate is written by hand, from memory, or from a model's recollection of
+   where a country is. `src/dse/ingest/geography.py` loads it and nothing else.
+2. **The primitive is a POWER grid cell the polygon contains, never a centroid.** POWER
+   resolves any request to its own 0.5° × 0.625° cell, so the sample is snapped to that
+   lattice; a finer coordinate would claim precision the source does not have. Where no
+   cell centre falls inside a country at all — Comoros, São Tomé and Príncipe — the point is
+   an interior node found on a finer lattice over the polygon's own bounding box, and it is
+   flagged as sub-cell, not quietly substituted.
+3. **A region that cannot have a defensible geography is refused, as data, with its
+   reason.** `GLOBAL` and the six WHO region codes get no points.
+   `geography.points_for("GLOBAL")` raises `NonCountryRegionError` — a subclass of the
+   existing `UnknownRegionError` — carrying the reason.
+
+Eight points per country, chosen by deterministic farthest-point sampling from the
+in-country cells. 52 countries, 394 points, both ISO3 and alpha-2 keys from one polygon
+each.
+
+### Why
+
+**The centroid is wrong, and measurably so.** For **6 of the 52** countries the Layer 3
+back-test draws arms from — Comoros, Indonesia, the Philippines, Solomon Islands, Somalia,
+São Tomé and Príncipe — the area centroid falls **outside its own country**. Five are
+archipelagos whose centre of area is open sea; Somalia is a crescent whose centroid sits in
+Ethiopia. POWER would have answered a request for the Indian Ocean with a well-formed year
+of marine weather inside an HTTP 200, `EnvironmentSchema` would have accepted the frame, and
+Layer 3 would have been fitted on it. 11.5% of the sample, silently.
+
+**Eight is where more points stop helping, and that is a measurement.** Every in-country
+cell of Nigeria (240) and the Democratic Republic of the Congo (609) was fetched for 2020 and
+the `k`-point country mean scored against the all-cell mean. At `k = 1` the error is 74% of
+Nigeria's seasonal rainfall signal and 198% of the DRC's soil-wetness signal. At `k = 8` the
+error in the country mean is between a quarter and a third of the **within-country** spread
+it is averaging over; doubling to 16 roughly halves that error and changes the within-country
+spread by nothing at all. More points buy precision in a quantity that is already the wrong
+quantity, at twice the POWER requests.
+
+**The refusal of WHO regions is the architecture, not laziness.** A rainfall mean over Africa
+averages together every climate the framework is trying to tell apart, and would then appear
+in the same columns, under the same schema, as a country figure. `environment.py` was written
+to refuse a region it has no points for; this decision makes "we have not built that country"
+and "that region cannot have points" different answers, with the second carrying its reason.
+
+**`region_code` is two vocabularies, not one.** `docs/ENVIRONMENTAL_DATA.md` and
+`environment.py` both say ISO3. True of `who_gho.py`, whose codes come from GHO's
+`SpatialDim`; **not** true of the Layer 3 back-test, whose `region_code` is the WHO Malaria
+Threats Map download's alpha-2 — which `docs/WHO_THREATS_MAP.md` §7 had already flagged. The
+MAP admin-0 layer publishes `iso` and `iso2` on the same feature, so both keys are served
+from one polygon and cannot disagree. Nothing rewrites a region code.
+
+### What follows
+
+- **A verification artefact must agree with what it verifies.** `region_boundaries_simplified.json`
+  exists so an offline test can answer "is this point inside the country it names?". A fixed
+  0.01° simplification was tried and **pushed one point each in Comoros, the Philippines,
+  Sudan, Sierra Leone and Yemen outside its own country**; the build refused to publish it.
+  The tolerance is now per country — the coarsest that still contains all of that country's
+  own points — and is published per country. A test built on a file that disagrees with the
+  mapping is a false green, which is the failure `REVIEW_PR8.md` already records once.
+- **Containment is not trusted to one implementation.** A Hypothesis property checks the
+  ray-casting against an independent winding-number oracle written only for the test.
+  Inverting the ray-cast parity kills thirteen tests including that property; sixteen
+  leakage tests once passed against a model fitted on its own test set, and one algorithm
+  agreeing with itself is how that happens.
+- **Environment workarounds stay out of the library.** POWER resolves to eight AAAA records
+  before any A record and `urllib3` has no Happy Eyeballs fallback: one point request took
+  **169.62 s** on this machine and **1.41 s** with the address family pinned to IPv4. A
+  `curl` probe answers in 1.70 s and hides it entirely, which is why the 23 December probes
+  did not find it. The pin lives in `scripts/analysis/build_region_geography.power_session`,
+  because `build_environment_table` already accepts a caller-supplied `session` so that a
+  fact about one network need not become a fact about the ingester.
+- **A defect is recorded and not fixed here.** `POWER_TIMEOUT = 120.0` does not bound a
+  POWER call's wall time: `requests`' timeout is per socket operation, so the 169.62 s call
+  ran past it without the timeout firing, and `tenacity` would have retried it four times.
+  Bounding total elapsed time changes the fetch layer's retry contract and belongs in its
+  own change.
+- **The aggregation still loses what it always lost, and now there is a number.** The eight
+  points are spread by area, not by population and not by where transmission happens. For
+  the DRC the within-country spread of mean temperature (1.619 °C) **exceeds** its
+  between-month spread (2.1 °C over the year), so for an equatorial country the country mean
+  is not a seasonal covariate at any `k`. Worst of all for `GWETTOP`, surface soil wetness,
+  which is both the most local of the five variables and the one closest to the mechanism —
+  the stand-in for standing water a mosquito actually breeds in. The honest next step is
+  admin-1 region codes, which `Explorer:mapadmin_1_2022` serves on the same open WFS with no
+  account, not more points per country.
+
+## D-31 — A geometric guard is a validity check, not a tolerance, and a digest that cannot be recomputed is not provenance
+
+*2026-12-29 — accepted. Follows D-30.*
+
+### The decision
+
+Three things, all found while fixing one Sonar finding (`python:S1244`) on PR #10:
+
+1. `ring_centroid` validates its result against the ring's **own bounding box** instead of
+   comparing an area to zero or to an epsilon. Slack is a fraction of the ring's own extent,
+   so no absolute threshold in square degrees has to be justified across countries that
+   differ by three orders of magnitude in size.
+2. `--points-per-region` defaults to **8**, the value the convergence measurement chose and
+   the value the committed mapping was built at.
+3. Provenance publishes **two** digests: `payload_sha256`, which records what arrived, and
+   `content_sha256`, computed over the response with GeoServer's `timeStamp` removed, which
+   is the one a reviewer can recompute.
+
+### Why
+
+An exact comparison with `0.0` is the wrong test for "is this division safe", and it was
+not a theoretical wrong: on real fetched boundaries it produced 17 centroids outside their
+own bounding box, one of them at latitude 409. But a tolerance would have been the wrong
+answer too — a tolerance needs a scale, and an area in square degrees has no scale that is
+right for both São Tomé and the DRC. The bounding box is not a threshold at all: the area
+centroid of a simple ring lies inside its convex hull as a matter of geometry, so testing
+containment tests validity, and the fallback (the vertex mean) is inside the hull by
+construction. Prefer an invariant to an epsilon wherever one exists.
+
+The other two are the same mistake in a different place: a claim in the artefact that the
+code did not support. A default that disagrees with the committed file means the file cannot
+be rebuilt from its own script; a digest that changes on every fetch of unchanged data means
+the field cannot answer the question it exists to answer. Both were found by *actually
+re-running the build* rather than by reading it, which is the general lesson — a build script
+that has only ever been run with arguments has never been tested.
+
+### What follows
+
+- Five tests were added, each shown failing against the pre-fix code before the fix was
+  restored, two of them driven by rings quoted verbatim from the payload rather than
+  constructed. The suite is 1 273 passed / 3 skipped / 2 xfailed at 91.85 %.
+- The rebuilt mapping is identical to the committed one in every published field. The fix
+  changed no coordinate; that was predicted from the weights and then verified.
+- `payload_bytes` reported the re-serialised length (41 052 731) rather than the wire
+  length (36 968 658). I first recorded this as cosmetic and left it; that judgement was
+  wrong and a review of the branch was right to press it. It sits immediately beside
+  `payload_sha256`, which *is* the digest of the literal bytes, so the two fields described
+  different objects and a reviewer had no way to tell which to trust — the same defect as
+  the one above, one field to the left, which I had just diagnosed without recognising.
+  Fixed structurally: `payload_record(raw: bytes)` in `src/dse/ingest/geography.py` derives
+  the size and both digests from one `bytes` object, so they cannot disagree. It lives in
+  the library rather than the build script so that `mypy --strict`, `bandit` and the
+  data-flow check cover it and the tests can import it.
+- The exact-zero guard is **gone**, not merely bypassed. Keeping `if area == 0.0` in front
+  of the division was the first attempt and the gate flagged it again on the same rule,
+  correctly: an exactly-zero area divides to nan with a zero numerator and to ±inf without
+  one — both occur among real rings — the numerator is always a `numpy.float64` so nothing
+  raises, and over the 9 626 rings the 36 that reach that division are unaffected by the
+  guard's removal. A float equality that decides nothing is worse than none, because it
+  reads as though the scale question had been answered.
+- One claim made in passing was wrong and is corrected in `ENVIRONMENTAL_DATA.md`: the
+  finiteness check is redundant with the bounding box, which is two-sided and rejects
+  ±inf and nan on its own. Deleting `isfinite` fails no test. The box is the load-bearing
+  check; `isfinite` is kept for clarity. Worth recording because the opposite
+  simplification — keeping `isfinite` and dropping the box — would be a serious regression.
+- **The same pattern exists elsewhere and is recorded here as a follow-up, not fixed.**
+  Grepping for exact float-zero comparisons in front of a division found three that guard a
+  *p-value*: `evaluation/statistics.py:204` and `:344`, and `eval/metrics.py:528`, each
+  `if se == 0.0:` standing in front of `z = diff / se` or `t = mean_diff / se`, where `se`
+  comes from a variance built by cancellation (`cov[0,0] + cov[1,1] - 2*cov[0,1]`). A
+  variance that is tiny rather than exactly zero does not trip the guard and yields an
+  enormous `z` and a p-value of effectively 0 — a *fabricated significant result* comparing
+  two models, which is a worse outcome than a misplaced centroid and is not detectable by
+  looking at the number. These were not touched: they are Layer 4 statistics, unrelated to
+  this change, and they need their own measurement of whether the cancellation is reachable
+  on real fold data before anyone decides what the right guard is.
+- Worth noting how this was found: a **static gate**, not a test. `ruff`, `mypy --strict`
+  and `bandit`, which this project already runs on every change, do not look for it.
