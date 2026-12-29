@@ -54,11 +54,13 @@ import pandas as pd
 
 from dse.contracts.schemas import MarkerFrequencySchema
 from dse.decision.combine import (
+    ComponentRefusal,
     EvidenceBasis,
     GenotypeClass,
     PhiSource,
     Provenance,
     TherapyComponent,
+    TherapyScope,
 )
 from dse.mechanism.knowledge_base import markers_for_drug
 
@@ -67,7 +69,10 @@ __all__ = [
     "STRENGTH_BASIS",
     "AssemblyError",
     "ComponentMarker",
+    "ComponentPhi",
+    "TherapyAssembly",
     "assemble_component",
+    "assemble_therapy",
     "resolve_component_marker",
 ]
 
@@ -420,3 +425,108 @@ def assemble_component(
         is_resistant=inverted,
     )
     return TherapyComponent(name=drug_name, classes=(wild, mutant), basis=basis)
+
+
+@dataclass(frozen=True)
+class ComponentPhi:
+    """One component's two failure probabilities and where they came from.
+
+    Grouped so that :func:`assemble_therapy` can take one per component without three
+    parallel mappings that could fall out of step with each other.
+    """
+
+    wild_type: float
+    marker: float
+    source: PhiSource
+
+
+@dataclass(frozen=True)
+class TherapyAssembly:
+    """Every component of a therapy that could be assembled, and why the rest could not.
+
+    ``scope`` is the thing a caller must not be able to lose: it is handed straight to
+    :class:`~dse.decision.combine.DecisionInputs`, which refuses a scope describing a
+    different component set from the one it was given, so the label on the answer and the
+    arithmetic behind it cannot disagree.
+    """
+
+    components: tuple[TherapyComponent, ...]
+    scope: TherapyScope
+
+
+def assemble_therapy(
+    therapy: str,
+    component_drugs: tuple[str, ...],
+    *,
+    markers: pd.DataFrame,
+    frequencies: pd.DataFrame,
+    region_code: str,
+    year: int,
+    phi: Mapping[str, ComponentPhi],
+    accepted_strengths: frozenset[str] | None = None,
+    minimum_denominator: int = 1,
+) -> TherapyAssembly:
+    """Assemble every component of a therapy, recording each refusal rather than dropping it.
+
+    :func:`assemble_component` refuses one drug at a time by raising, which leaves the
+    caller holding the decision about what to do with the rest -- and the regulatory
+    assessment of this framework found that what callers do is carry on with the components
+    that survived and keep the therapy's name.  This function makes the surviving set and
+    the refused set arrive together, as a :class:`~dse.decision.combine.TherapyScope` that
+    has no therapy name while anything is refused.
+
+    An :class:`AssemblyError` for one component is recorded as a
+    :class:`~dse.decision.combine.ComponentRefusal` and does not stop the others.  Anything
+    else -- a ``ValueError`` from a bad argument, a schema failure -- propagates, because it
+    is a defect in the call rather than a statement about the evidence.
+
+    Raises
+    ------
+    ValueError
+        If ``component_drugs`` is empty, or ``phi`` does not cover every component.  Both
+        are mistakes in the call: a therapy with no declared component cannot be labelled,
+        and a missing ``phi`` has no safe stand-in.
+    """
+    if not component_drugs:
+        raise ValueError(f"{therapy!r} declares no component to assemble")
+    missing = sorted(set(component_drugs) - set(phi))
+    if missing:
+        raise ValueError(f"no failure probabilities supplied for {missing}")
+
+    built: list[TherapyComponent] = []
+    refused: list[ComponentRefusal] = []
+    for drug_name in component_drugs:
+        values = phi[drug_name]
+        try:
+            built.append(
+                assemble_component(
+                    drug_name,
+                    markers=markers,
+                    frequencies=frequencies,
+                    region_code=region_code,
+                    year=year,
+                    phi_wild_type=values.wild_type,
+                    phi_marker=values.marker,
+                    phi_source=values.source,
+                    accepted_strengths=accepted_strengths,
+                    minimum_denominator=minimum_denominator,
+                )
+            )
+        except AssemblyError as error:
+            message = str(error)
+            refused.append(
+                ComponentRefusal(
+                    name=drug_name,
+                    reason=message.split(". ", maxsplit=1)[0].rstrip("."),
+                    detail=message,
+                )
+            )
+    return TherapyAssembly(
+        components=tuple(built),
+        scope=TherapyScope(
+            therapy=therapy,
+            declared=component_drugs,
+            modelled=tuple(item.name for item in built),
+            refused=tuple(refused),
+        ),
+    )

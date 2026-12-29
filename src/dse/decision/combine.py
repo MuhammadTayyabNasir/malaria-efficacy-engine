@@ -101,6 +101,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 __all__ = [
+    "ComponentRefusal",
     "Decision",
     "DecisionInputs",
     "DecisionPolicy",
@@ -109,6 +110,7 @@ __all__ = [
     "Provenance",
     "ResponseCurve",
     "TherapyComponent",
+    "TherapyScope",
     "decide",
 ]
 
@@ -276,6 +278,116 @@ class TherapyComponent:
 
 
 @dataclass(frozen=True)
+class ComponentRefusal:
+    """One component of a therapy that could not be modelled, and why.
+
+    ``reason`` is one sentence, fit to stand inside a result's label.  ``detail`` carries
+    the refusal in full where there is more of it -- typically an
+    :class:`~dse.decision.assemble.AssemblyError` message -- so that shortening the label
+    never costs the reader the whole reason.
+    """
+
+    name: str
+    reason: str
+    detail: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("a refused component must be named")
+        if not self.reason:
+            raise ValueError(f"the refusal of {self.name!r} must say why")
+
+
+@dataclass(frozen=True)
+class TherapyScope:
+    """What a therapy is, how much of it was modelled, and why the rest was not.
+
+    This type exists because of a measured error.  A regulatory assessment of this
+    framework asked it about artemether-lumefantrine in Pakistan and received 31.1%
+    predicted treatment failure, against 0.000 measured in every Pakistani
+    artemether-lumefantrine arm of 2017 and 2019 in this repository's own ``data/who/``.
+    Lumefantrine's markers are graded ``yet_to_be_validated``, so
+    :func:`~dse.decision.assemble.assemble_component` had refused that half and the
+    arithmetic ran on artemether alone; 31.1% was the assumed wild-type ``phi`` passed
+    through a component with no local resistance and handed back unchanged.  Nothing in
+    the output said so, and the number was read under the therapy's name.
+
+    The fix is structural rather than advisory.  A therapy name is not a string a caller
+    may write beside a result: it is :attr:`therapy_name`, and it **does not exist** while
+    any declared component is refused.  :attr:`label` is always available and always names
+    what was modelled and what was not, so there is nothing a caller must remember to add
+    and no field they can print instead that is shorter and wrong.
+
+    ``declared`` is every component the therapy has, as the therapy's own name implies.
+    ``modelled`` and ``refused`` must partition it exactly: a component that is neither
+    modelled nor explicitly refused is an unexplained absence, and an unexplained absence
+    is how the name came to cover a part in the first place.
+    """
+
+    therapy: str
+    declared: tuple[str, ...]
+    modelled: tuple[str, ...]
+    refused: tuple[ComponentRefusal, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.therapy:
+            raise ValueError("a therapy scope must name its therapy")
+        if not self.declared:
+            raise ValueError(f"{self.therapy!r} declares no component")
+        for field_name, names in (
+            ("declared", self.declared),
+            ("modelled", self.modelled),
+            ("refused", tuple(item.name for item in self.refused)),
+        ):
+            repeated = sorted(name for name, count in Counter(names).items() if count > 1)
+            if repeated:
+                raise ValueError(f"{field_name} names a component more than once: {repeated}")
+        accounted = set(self.modelled) | {item.name for item in self.refused}
+        overlap = sorted(set(self.modelled) & {item.name for item in self.refused})
+        if overlap:
+            raise ValueError(f"{overlap} are both modelled and refused, which cannot both hold")
+        if accounted != set(self.declared):
+            unexplained = sorted(set(self.declared) - accounted)
+            foreign = sorted(accounted - set(self.declared))
+            raise ValueError(
+                f"the scope does not account for every component of {self.therapy!r}: "
+                f"{unexplained} are neither modelled nor refused, and {foreign} are not part "
+                "of this therapy. A component that is neither modelled nor refused is an "
+                "unexplained absence, and an unexplained absence is how a partial result "
+                "came to be reported under a whole therapy's name."
+            )
+
+    @classmethod
+    def whole(cls, therapy: str, components: tuple[str, ...]) -> TherapyScope:
+        """A scope for a therapy every one of whose components was modelled."""
+        return cls(therapy=therapy, declared=components, modelled=components, refused=())
+
+    @property
+    def complete(self) -> bool:
+        """True when every declared component was modelled."""
+        return not self.refused
+
+    @property
+    def therapy_name(self) -> str | None:
+        """The therapy's name, or ``None`` when only part of the therapy was modelled.
+
+        ``None`` is the whole point: a partial result has no therapy name to print.
+        """
+        return self.therapy if self.complete else None
+
+    @property
+    def label(self) -> str:
+        """What this result may honestly be called.  Always safe to print."""
+        if self.complete:
+            return self.therapy
+        refusals = "; ".join(f"{item.name} refused ({item.reason})" for item in self.refused)
+        if not self.modelled:
+            return f"no component of {self.therapy} could be modelled -- {refusals}"
+        noun = "component" if len(self.modelled) == 1 else "components"
+        return f"{', '.join(self.modelled)} {noun} only -- {refusals}"
+
+
+@dataclass(frozen=True)
 class DecisionPolicy:
     """What the decision layer is willing to answer on.
 
@@ -287,13 +399,32 @@ class DecisionPolicy:
     """
 
     response_curve: ResponseCurve = ResponseCurve.GENOTYPE_MIXTURE
-    require_measured_resistance: bool = False
-    require_clinical_phi: bool = False
+    require_measured_resistance: bool = True
+    """Refuse to answer on any genotype frequency that was imputed rather than surveyed.
+
+    **On by default.**  See :attr:`require_clinical_phi` for why both flags point this way.
+    """
+    require_clinical_phi: bool = True
     """Refuse to answer on any ``phi`` that was predicted or assumed rather than observed.
 
-    Off by default, because the published table this layer reproduces is itself partly
-    model-inferred and partly adjusted by hand, so insisting on purely clinical values
-    would refuse the reference case.  Turn it on for a reported number.
+    **On by default**, as of the DRAP regulatory assessment.  Both flags were previously
+    off, which meant the configuration that answers was what happened when nobody chose,
+    and the configuration that refuses had to be asked for.  For a layer whose output is a
+    treatment-failure probability that is the wrong way round: a caller who has not thought
+    about provenance is exactly the caller who must not be handed a number.
+
+    The cost was measured rather than estimated.  Three tests in the decision suites now
+    pass a permissive policy by name, and each of the three asserts that a *flag* is set --
+    ``rests_on_imputed``, ``rests_on_predicted_phi``, or the ``ASSUMED`` labelling on a
+    two-component assembly -- which needs an answer to exist before it can be labelled.  No
+    reproduction of a published figure needed loosening: those supply clinical ``phi`` over
+    measured frequencies already.  What the reversal does refuse is every therapy this
+    project can currently assemble from its own ingested data, because ``phi`` is clinical
+    at the wild-type end only (D-25).  That refusal is the state of the evidence, and it is
+    now what a caller who has not chosen receives.
+
+    A permissive run remains available -- ``DecisionPolicy(require_clinical_phi=False)`` --
+    and is now an explicit act by the caller, recorded in their own code.
     """
     frequency_tolerance: float = 1e-3
 
@@ -323,6 +454,7 @@ class DecisionInputs:
     inchikey: str
     region_code: str
     year: int
+    therapy: TherapyScope
     chemistry_score: float
     components: tuple[TherapyComponent, ...]
 
@@ -336,6 +468,14 @@ class DecisionInputs:
         )
         if repeated:
             raise ValueError(f"components name a therapy component more than once: {repeated}")
+        present = tuple(item.name for item in self.components)
+        if set(present) != set(self.therapy.modelled):
+            raise ValueError(
+                f"the therapy scope says {sorted(self.therapy.modelled)} were modelled, but "
+                f"the components given are {sorted(present)}. The scope is what the answer "
+                "will be called, so it may not describe a different set of components from "
+                "the one the arithmetic runs on."
+            )
 
 
 @dataclass(frozen=True)
@@ -345,11 +485,17 @@ class Decision:
     ``probability`` and ``withheld`` are mutually exclusive: exactly one is set.  A caller
     that reads ``probability`` without checking ``withheld`` gets ``None`` rather than a
     plausible number, which is the intended failure mode.
+
+    ``therapy`` travels with the answer rather than beside it.  A label a caller must
+    remember to print is a label that will eventually not be printed, and
+    :class:`TherapyScope` records what that cost once.  :attr:`therapy_name` is ``None``
+    whenever any component was refused; :attr:`label` is always safe.
     """
 
     inchikey: str
     region_code: str
     year: int
+    therapy: TherapyScope
     probability: float | None
     withheld: str | None
     predicted_failure: float | None
@@ -365,6 +511,16 @@ class Decision:
     def answered(self) -> bool:
         """True when a probability is available."""
         return self.probability is not None
+
+    @property
+    def therapy_name(self) -> str | None:
+        """The therapy this answer is about, or ``None`` when part of it was not modelled."""
+        return self.therapy.therapy_name
+
+    @property
+    def label(self) -> str:
+        """What this answer may honestly be called, components and refusals included."""
+        return self.therapy.label
 
 
 def _weakest(components: tuple[TherapyComponent, ...]) -> EvidenceBasis:
@@ -388,6 +544,7 @@ def _withhold(inputs: DecisionInputs, reason: str, curve: ResponseCurve) -> Deci
         inchikey=inputs.inchikey,
         region_code=inputs.region_code,
         year=inputs.year,
+        therapy=inputs.therapy,
         probability=None,
         withheld=reason,
         predicted_failure=None,
@@ -405,8 +562,9 @@ def _policy_refusal(inputs: DecisionInputs, policy: DecisionPolicy) -> str | Non
     """Refusals that come from the caller's policy rather than from missing data.
 
     Split out from :func:`_refusal` so that neither function hides a branch behind a
-    length limit.  Both flags are off by default; each exists so that a report which must
-    rest only on observation can say so in one place instead of auditing its inputs.
+    length limit.  Both flags are **on** by default, so these are the refusals a caller who
+    has not chosen a policy receives; each exists so that a report which must rest only on
+    observation can say so in one place instead of auditing its inputs.
     """
     if policy.require_measured_resistance:
         imputed = sorted(
@@ -491,6 +649,7 @@ def decide(inputs: DecisionInputs, *, policy: DecisionPolicy | None = None) -> D
         inchikey=inputs.inchikey,
         region_code=inputs.region_code,
         year=inputs.year,
+        therapy=inputs.therapy,
         probability=1.0 - failure,
         withheld=None,
         predicted_failure=failure,
