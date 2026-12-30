@@ -70,15 +70,34 @@ mutation in this file was written from memory.
 
 ## 3. How the strength of each association is labelled
 
-`association_strength` uses **WHO's own words wherever WHO classifies the link**. The
-important point, easy to get wrong: WHO applies its *validated / candidate or
-associated* scheme **only to `pfk13`**. For every other drug, Table 3 simply tabulates a
-gene and a mutation without grading it.
+`association_strength` uses **WHO's own words wherever WHO classifies the link**.
+
+> **Corrected 2026-12-30.** This section used to say that WHO applies its grading scheme
+> **only to `pfk13`**. That was true of the 2020 Table 3 and is **no longer true.** WHO's
+> *Compendium of molecular markers for antimalarial drug resistance* (technical document,
+> 21 October 2026; contents version 2.0 of 8 July 2026) grades **every drug it covers**, on
+> a three-level scale, and publishes the per-marker grades as a workbook with one sheet per
+> drug. The claim elsewhere in this file that "no WHO *document* carries a current list" is
+> corrected in §4 below. The reviewing pharmacist named this document and was right.
+
+The compendium's levels are defined by **how many evidence domains** support the link, not
+by the two PfK13-specific criteria the 2020 report used. Table 1 of its methods document:
+
+| WHO level | Evidence domains required |
+| --- | --- |
+| **potential** | one domain only — laboratory *or* clinical *or* genetic epidemiology |
+| **candidate** | two specific domains — laboratory + genetic epidemiology, *or* clinical + genetic epidemiology |
+| **validated** | laboratory + clinical, *or* all three |
+
+For every other drug, the 2020 Table 3 simply tabulated a gene and a mutation without
+grading it, which is what `listed_molecular_marker` still records for the rows that have
+not yet been read against the compendium.
 
 | Value | Meaning | Whose words |
 | --- | --- | --- |
 | `validated` | WHO's criteria both met: a statistically significant clinical association **and** >1% survival in the ring-stage survival assay | WHO (`pfk13` only) |
 | `candidate_or_associated` | one of the two criteria met | WHO (`pfk13` only) |
+| `potential_marker` | WHO's **weakest** level: one evidence domain only. For every partner drug graded this way today that domain is the laboratory, with no clinical outcome data at all | WHO (2026 compendium) |
 | `yet_to_be_validated` | resistance is recognised, a marker is expected, none is validated | WHO |
 | `resistance_not_documented` | no resistance to this drug has been reported at all | WHO |
 | `listed_molecular_marker` | WHO's Table 3 tabulates this gene and mutation, without assigning it to the validated/candidate scheme | **this file's label, not WHO's** |
@@ -94,9 +113,13 @@ ours.
 
 - **`resistance_not_documented`** — primaquine, tafenoquine. WHO records no resistance
   at all, so there is no marker to look for.
-- **`yet_to_be_validated`** — quinine, pyronaridine, amodiaquine, lumefantrine.
-  Resistance *is* recognised; a marker is expected and has not been validated. This is
-  the unknown-but-expected state.
+- **`yet_to_be_validated`** — quinine, pyronaridine, lumefantrine. Resistance *is*
+  recognised; a marker is expected and has not been validated. This is the
+  unknown-but-expected state. (**Amodiaquine left this group in 2026**: the compendium
+  gives it two *candidate* markers. See §3b.)
+- **`potential_marker`** — lumefantrine's `pfmdr1` amplification, and nothing else in this
+  file. One evidence domain, which here is the laboratory alone. Weaker than candidate, and
+  **not** accepted as a genotype class. See §3b.
 - **`not_associated`** — `pfk13` A578S. Looked at specifically and found innocent.
 
 Collapsing the first two would fabricate certainty **in both directions**: a model
@@ -120,6 +143,74 @@ Following `dse.ingest.who_gho`'s discipline, nothing is silently filled in.
   observation attributed four times — not 100 independent observations. Without this
   column, any count over the table would be wrong by a factor of four.
 
+## 3b. The partner drug: what the 2026 compendium changed, and what it did not
+
+An artemisinin-based combination has two components and this framework models one. §5 of
+`docs/BACKTEST_DESIGN.md` measured, from this project's own evidence, that failure rises
+**6.5-fold** with partner-drug resistance along the row where artemisinin is still
+effective. So the missing component is the one this project's own evidence names as the
+dominant driver of the thing it predicts. The question is whether the compendium changes
+that. **It changes the reasons, and for two of three drugs it does not change the answer.**
+
+| drug | compendium's markers | grade | readable from `data/who/`? |
+| --- | --- | --- | --- |
+| **lumefantrine** | `Pfmdr1` Amplification — the *only* row on its sheet | **Potential (Lab.)** | the copy number is there, the grade forbids it |
+| **amodiaquine** | `Pfmdr1` N86Y; `Pfcrt` C72S+K76T+A220S+N326D+I356L | **Candidate (Epi. & Lab.)** | **no** — neither class is in the download |
+| **mefloquine** | `Pfmdr1` Amplification | **Validated (Epi., Lab. & Clin.)** | **yes** |
+
+**Lumefantrine cannot be scored, and the compendium is why.** Its sheet carries exactly one
+row. The evidence columns show laboratory support only: clinical and genetic epidemiology
+are empty. The summary text says the review "did not identify any validated or candidate
+molecular markers associated with lumefantrine resistance", that the one potential marker
+rests on in vitro evidence, and — this is the part that matters most — that parasites
+carrying wild-type `PfCRT` or `PfMDR1` N86 and 184F were considered explicitly and "have
+not been included as molecular markers of resistance". Therapeutic efficacy studies "have
+not demonstrated consistent associations between the genetic alterations evaluated and
+clinical outcomes". There is no reading of that document on which a 28-day treatment-failure
+probability may be attached to a lumefantrine genotype class.
+
+> **The sharpest fact in the compendium, and the one to carry away.** `Pfmdr1 Amplification`
+> is graded **validated** for mefloquine and **potential** for lumefantrine. Same gene, same
+> alteration, same document, two different grades — because the grade belongs to the
+> *drug–marker pair*, never to the gene. Copying mefloquine's grade across to lumefantrine
+> is the exact mistake `docs/REVIEW_PR8.md` records, and it is why
+> `resolve_component_marker` takes `measured_kinds`.
+
+**Amodiaquine became gradeable and is still not readable.** WHO's 2022 strategy said there
+were no known validated markers for amodiaquine; the 2026 compendium gives it two candidate
+markers, and `candidate_or_associated` *is* in `ACCEPTED_STRENGTHS`, so the grading gate now
+opens. Two further gates hold, and both are about data rather than grading:
+
+1. `Pfmdr1` **N86Y does not exist in the WHO download at all.** All 649 `pfmdr1` rows carry
+   `GENOTYPE` of `WT` (476) or `MC` (173) — copy number — and the mutation column is empty
+   in every one of them.
+2. The `Pfcrt` candidate is a **five-locus haplotype** against the 7G8 reference strain, not
+   bare `K76T`. The download carries bare `K76T` in 205 rows over 10 countries, and bare
+   `K76T` is graded in the same compendium as a **validated marker of chloroquine**. Reading
+   the download's `K76T` as amodiaquine's class would substitute one genotype for another
+   and answer a different drug's question.
+
+The two markers are also in two different genes, so even with both frequencies in hand the
+component would refuse for want of their joint distribution. The refusal has moved from
+"no usable marker" to "exposed to more than one gene"; it has not gone away, and the Layer 3
+back-test's artesunate-amodiaquine figures are unchanged to the last decimal place.
+
+**Mefloquine is the one partner drug that can be scored.** Its `pfmdr1` amplification is
+validated on all three domains, and the download carries `pfmdr1` copy number for 39
+countries over 2010–2023 — data this framework was not reading. Artesunate-mefloquine is
+therefore the one ACT whose partner component is assemblable today. That does not rescue
+artemether-lumefantrine or artesunate-amodiaquine, which are the two therapies the back-test
+covers and the two that matter for Africa.
+
+**What the framework does instead.** Where a component cannot be modelled, the decision layer
+no longer returns a point value silently computed over the survivors. See
+`dse.decision.ProbabilityBound`: `F` is a product over components, so an unmodelled component
+with `q` in `[0, 1]` can only make `F` smaller, and the point answer `1 - F_modelled` is the
+**lower** bound on `P(works)` — the pessimistic end, attained only when the unmodelled
+component has failed completely. For artemether-lumefantrine in Pakistan in 2019 the honest
+output is `P(works)` in `[0.6890, 1.0000]`, which **contains** the 0.000 measured failure
+that the old point value of 31.1% predicted failure did not.
+
 ## 4. What is deliberately absent
 
 **Geography and time.** This file says *which gene* goes with *which drug*. It says
@@ -127,22 +218,50 @@ nothing about where a mutation has been seen or at what frequency. That is layer
 job, and merging the two here would hide which half of a prediction is mechanism and
 which half is epidemiology.
 
-**WHO's live marker list.** WHO's 2022 strategy states (p. 62) that the current
-validated and candidate list "is kept up to date on the WHO Global Malaria Programme
-website" — meaning no WHO *document* carries a current list. The Malaria Threats Map is a
-JavaScript application: it serves 18 characters of static HTML and its data endpoints
-redirect, so it cannot be read programmatically from here. **This file therefore records
-WHO's 2020 published list plus the two upgrades the World malaria report 2025 states in
-words.** Every row is stamped with the document it came from and that document's date,
-so the lag is visible rather than hidden.
+**WHO's live marker list — corrected 2026-12-30.** This paragraph used to say that no
+WHO *document* carries a current list, inferring that from the 2022 strategy's statement
+(p. 62) that the list "is kept up to date on the WHO Global Malaria Programme website".
+**A WHO document does carry it.** The *Compendium of molecular markers for antimalarial
+drug resistance* is published at
+<https://www.who.int/publications/m/item/compendium-of-molecular-markers-for-antimalarial-drug-resistance>,
+dated 21 October 2026, and is updated annually. It is **machine-readable**: a 260 kB
+workbook, one sheet per drug plus a `Combined ALL` sheet and a `References` sheet, with the
+evidence domains that justify each grade in their own columns (`A1`–`A3` laboratory,
+`B1`–`B3` clinical, `C1` genetic epidemiology). Two companion PDFs carry the summary texts
+and the methods and thresholds. The inference was reasonable when it was made and it was
+wrong; what made it wrong is that the *Malaria Threats Map* being unreadable was taken as
+evidence about WHO's publishing generally.
 
-**`pfk13` R622I is left at `candidate_or_associated`.** The World malaria report 2025
-reports R622I spreading across the Horn of Africa and counts Eritrea among four
-countries with *confirmed* artemisinin partial resistance — which, given WHO's own
-definition of "confirmed", implies R622I is validated. But no WHO document reachable
-from here says so in words, and several peer-reviewed papers now list it as validated.
-Promoting it would be **our** inference presented as WHO's classification, so it stays
-at WHO's last published wording with a note saying exactly this. See §6.
+Every row is still stamped with the document it came from and that document's date, so the
+lag is visible rather than hidden. **The partner-drug rows have been read against the
+compendium and corrected; the `pfk13` rows have not.** See the next paragraph for why that
+is deliberate rather than an oversight.
+
+**`pfk13` R622I is still left at `candidate_or_associated`, now for a different reason.**
+The old reason was that no reachable WHO document said in words that it was validated. That
+reason has expired: the 2026 compendium grades R622I **"Validated marker (Epi., Lab. &
+Clin.)"** on its Artemisinins (Pf) sheet. The row has nonetheless not been promoted here,
+and the reason is now about blast radius rather than evidence.
+
+Re-grading `pfk13` against the compendium is **not** a one-row change. The full delta is:
+
+| change | effect |
+| --- | --- |
+| **G533S** added as validated | a `pfk13` allele this file does not carry at all |
+| **R622I** candidate → validated | no change to what `ACCEPTED_STRENGTHS` admits |
+| **A481V, G449A, N537D, P527H, R515K** demoted | the compendium reclassified "some previously listed candidate markers … as potential or not included due to their rare occurrence or insufficient evidence". Demoting these to `potential_marker` **removes them from the accepted set** |
+
+The last row is the problem. The Layer 3 back-test sums the accepted alleles of `pfk13` to
+get each arm's mutant mass, so removing five accepted alleles and adding one changes the
+artemisinin component's local frequency in every arm, and therefore every figure in
+`docs/BACKTEST_DESIGN.md`. That is a real and probably correct change, and it is **not** a
+partner-drug change; making it inside a partner-drug branch would move the back-test's
+baseline and the thing being measured against it in the same commit. It is recorded here as
+the next piece of work, with the delta above so it can be scoped without re-deriving it.
+
+What *has* been corrected here is the partner-drug grading, because that is what this branch
+is about and because it moves nothing: see §6 and the rows for amodiaquine, lumefantrine and
+mefloquine.
 
 **Host genetics.** Primaquine and tafenoquine fail for reasons that are mostly in the
 *patient*, not the parasite: CYP2D6 metaboliser status governs whether primaquine is
@@ -204,10 +323,11 @@ These gaps are as much a deliverable as the table.
 - **`pfk13` C469F as validated.** WHO's 2020 Table 4 lists codon 469 as "C469F/Y"; the
   2025 report names only C469Y as validated. Whether the F allele was upgraded too could
   not be established, so C469F stays at candidate.
-- **A resistance marker for amodiaquine, lumefantrine, quinine or pyronaridine.** WHO
-  states there is none validated, and said so again in 2022. The `pfmdr1` selection
-  signals are recorded as *selection*, at `yet_to_be_validated`, never as failure
-  markers.
+- **A resistance marker for lumefantrine, quinine or pyronaridine.** WHO states there is
+  none validated, said so again in 2022, and its 2026 compendium still finds no validated
+  or candidate marker for any of the three. The `pfmdr1` selection signals are recorded as
+  *selection*, at `yet_to_be_validated`, never as failure markers. **Amodiaquine is no
+  longer in this list** — see §3b.
 - **`pfnhe-1` for quinine.** A microsatellite in this gene is widely discussed as a
   quinine-susceptibility marker. **Not recorded**: WHO's Table 3 says "Yet to be
   validated" for quinine and names no gene at all, and the published associations are

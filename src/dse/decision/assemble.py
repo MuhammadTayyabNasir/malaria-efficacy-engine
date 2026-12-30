@@ -104,16 +104,34 @@ STRENGTH_BASIS: Final[dict[str, EvidenceBasis]] = {
     "validated": EvidenceBasis.VALIDATED,
     "listed_molecular_marker": EvidenceBasis.ASSOCIATED,
     "candidate_or_associated": EvidenceBasis.CANDIDATE,
+    "potential_marker": EvidenceBasis.UNKNOWN,
     "yet_to_be_validated": EvidenceBasis.UNKNOWN,
     "resistance_not_documented": EvidenceBasis.UNKNOWN,
     "not_associated": EvidenceBasis.UNKNOWN,
 }
 
-#: Strengths accepted unless the caller says otherwise: the three WHO grades that name an
-#: allele a frequency could be looked up for.  A drug whose only markers fall outside this
-#: set is refused, which is the correct answer rather than a limitation -- it is what D-18
-#: requires when no validated marker exists, and it is why an artemisinin-based combination
-#: cannot be assembled as a pair today.
+#: Strengths accepted unless the caller says otherwise: the grades that name an allele a
+#: frequency could be looked up for *and* carry evidence that an outcome tracks it.  A drug
+#: whose only markers fall outside this set is refused, which is the correct answer rather
+#: than a limitation -- it is what D-18 requires when no validated marker exists, and it is
+#: why an artemisinin-based combination cannot be assembled as a pair today.
+#:
+#: ``potential_marker`` is deliberately **excluded**, and the exclusion is the load-bearing
+#: part of this constant rather than an oversight.  WHO's 2026 compendium defines a potential
+#: marker as one supported by a single evidence domain, and for the partner drugs that means
+#: the laboratory alone: the compendium's Lumefantrine sheet carries exactly one row,
+#: ``Pfmdr1 Amplification``, graded "Potential marker (Lab.)", with the clinical and
+#: genetic-epidemiology columns empty, under a summary text saying the review "did not
+#: identify any validated or candidate molecular markers associated with lumefantrine
+#: resistance".  Admitting it would let Layer 4 attach a 28-day treatment-failure probability
+#: to a genotype class whose link to any treatment outcome WHO states is unestablished --
+#: in a health application, and for the single most widely used ACT in the world.  The same
+#: gene and alteration are graded ``validated`` for mefloquine in that same document, which
+#: is precisely why the grade must be read per drug-marker pair and never per gene.
+#:
+#: Widening this set is a claim about evidence, not a configuration change.  Anything that
+#: widens it to admit ``potential_marker`` owes the argument, from citations, that WHO's
+#: lowest grade supports a failure probability.
 ACCEPTED_STRENGTHS: Final[frozenset[str]] = frozenset(
     {"validated", "listed_molecular_marker", "candidate_or_associated"}
 )

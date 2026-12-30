@@ -437,11 +437,19 @@ def test_the_baseline_run_backtest_reports_is_the_training_pooled_rate() -> None
 
 @requires_knowledge_base
 def test_the_partner_drugs_of_todays_acts_are_refused_rather_than_read() -> None:
-    """WHO grades no marker for lumefantrine or amodiaquine above ``yet_to_be_validated``.
+    """Neither partner drug of today's two main ACTs can be read from this download.
 
     PR #8 read both of them from ``pfmdr1`` anyway, by writing the pairing down by hand in
     the runner. ``assemble_component`` has always refused exactly this; so must the
     back-test, which is why the pairing is resolved rather than supplied.
+
+    **The two drugs are now refused for different reasons, and the reasons are the point.**
+    WHO's 2026 compendium grades lumefantrine's only marker ``Potential marker (Lab.)``,
+    below the accepted grades, so lumefantrine is refused on **grading**. The same document
+    gives amodiaquine two *candidate* markers, which the accepted grades do admit -- so
+    amodiaquine is now refused one gate later, on **two genes whose joint distribution
+    marker frequencies do not carry**. Either way neither reaches the back-test, and the
+    artesunate-amodiaquine figures in ``docs/BACKTEST_DESIGN.md`` are unchanged.
     """
     from dse.decision.assemble import AssemblyError
     from dse.evaluation.backtest import readable_components
@@ -449,8 +457,12 @@ def test_the_partner_drugs_of_todays_acts_are_refused_rather_than_read() -> None
     from dse.mechanism.knowledge_base import load_resistance_markers
 
     markers = load_resistance_markers()
-    for drug in ("lumefantrine", "amodiaquine"):
-        with pytest.raises(AssemblyError, match="no marker usable as a genotype class"):
+    refusals = {
+        "lumefantrine": "no marker usable as a genotype class",
+        "amodiaquine": "exposed to more than one gene",
+    }
+    for drug, expected in refusals.items():
+        with pytest.raises(AssemblyError, match=expected):
             readable_components((drug,), markers=markers, measured_kinds=MEASURED_MUTATION_KIND)
 
     genes, inverted = readable_components(

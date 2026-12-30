@@ -90,12 +90,20 @@ def test_the_therapys_name_is_never_printed_over_an_artemether_only_answer(
     assessment was given.  What must not appear anywhere beside it is a claim that the
     number is about artemether-lumefantrine: ``therapy name`` must read ``None``, and the
     label must say which half was modelled and which was refused.
+
+    It must also not appear as a **point value**.  0.689 is the lower end of
+    ``P(works) in [0.6890, 1.0000]`` and means "the lumefantrine half has already failed
+    completely"; printed on its own it reads as an estimate of the therapy.  See
+    ``dse.decision.ProbabilityBound``.
     """
     result = runner.invoke(
         app, [*PAKISTAN, *PHI, "--markers", str(markers_file), "--accept-unobserved-phi"]
     )
     assert result.exit_code == 0, result.output
-    assert "P(works)            : 0.6890" in result.output
+    assert "P(works)            : [0.6890, 1.0000] -- an interval, not a point" in result.output
+    # The bare point value must not be printed anywhere, under any label.
+    assert "P(works)            : 0.6890" not in result.output
+    assert "lower end" in result.output
     assert "therapy name        : None" in result.output
     assert "artemether component only" in result.output
     assert "lumefantrine refused" in result.output

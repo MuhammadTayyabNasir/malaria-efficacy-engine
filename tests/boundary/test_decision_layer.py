@@ -815,3 +815,204 @@ def test_a_whole_therapy_keeps_its_name() -> None:
     assert scope.complete is True
     assert scope.therapy_name == "Sulfadoxine-pyrimethamine"
     assert scope.label == "Sulfadoxine-pyrimethamine"
+
+
+# --------------------------------------------------------------------------------------
+# The unmeasured component: what a partial therapy's answer may claim
+# --------------------------------------------------------------------------------------
+
+
+def _al_scope() -> TherapyScope:
+    """Artemether-lumefantrine with the lumefantrine half refused, as it really is."""
+    return TherapyScope(
+        therapy="Artemether-lumefantrine",
+        declared=("artemisinin", "lumefantrine"),
+        modelled=("artemisinin",),
+        refused=(
+            ComponentRefusal(
+                name="lumefantrine",
+                reason="its markers are graded ['potential_marker', 'yet_to_be_validated']",
+            ),
+        ),
+    )
+
+
+def test_an_unmodelled_component_turns_the_answer_from_a_point_into_a_bound() -> None:
+    """A partial therapy may not report a point probability as if it were the answer.
+
+    WHO's 2026 compendium grades lumefantrine's only marker ``Potential marker (Lab.)`` --
+    one evidence domain, laboratory alone -- so the half cannot be modelled and the
+    arithmetic runs on artemether.  What comes back must say what that costs.
+    """
+    decision = decide(_inputs(components=(_ART,), therapy=_al_scope()))
+
+    assert decision.answered is True
+    assert decision.bound is not None
+    assert decision.bound.unmodelled == ("lumefantrine",)
+    # The point answer is the bound's LOWER end, not its middle and not its upper end.
+    assert decision.bound.lower == pytest.approx(decision.probability)
+    assert decision.bound.upper == pytest.approx(1.0)
+    assert decision.bound.lower <= decision.probability <= decision.bound.upper
+
+
+def test_the_bound_holds_for_every_value_the_unmodelled_component_could_take() -> None:
+    """The bound is a bound, checked against the arithmetic rather than asserted.
+
+    ``F = prod(q_c)``, so the true answer for the whole therapy is
+    ``1 - q_artemisinin * q_lumefantrine`` for the ``q_lumefantrine`` nobody can measure.
+    Sweeping that unknown across the whole of ``[0, 1]`` -- which is its entire range, so
+    this is exhaustive rather than a sample -- every resulting answer must fall inside the
+    bound the partial result reported.  If any did not, the partial result would be
+    claiming more than the evidence allows.
+    """
+    partial = decide(_inputs(components=(_ART,), therapy=_al_scope()))
+    assert partial.bound is not None
+
+    for q_unmodelled in np.linspace(0.0, 1.0, 101):
+        # phi identical in both classes makes this component's ``q_c`` exactly the sweep
+        # value, whatever the genotype mixture is.
+        unmodelled = _component(
+            "lumefantrine",
+            resistant_fraction=0.37,
+            phi_wt=float(q_unmodelled),
+            phi_res=float(q_unmodelled),
+        )
+        whole = decide(_inputs(components=(_ART, unmodelled)))
+        assert whole.probability is not None
+        # Compared against the bound's own numbers rather than through ``contains``: a
+        # ``contains`` that answered True to everything would make this sweep vacuous, and
+        # a mutation run proved it does.
+        assert partial.bound.lower <= whole.probability <= partial.bound.upper, (
+            f"q_lumefantrine={q_unmodelled} puts P(works)={whole.probability} outside the "
+            f"bound [{partial.bound.lower}, {partial.bound.upper}] the partial result "
+            "reported, so that bound is not a bound"
+        )
+
+    # Both ends are attained, so the bound is tight and not merely true.
+    worst = decide(
+        _inputs(
+            components=(
+                _ART,
+                _component("lumefantrine", resistant_fraction=0.37, phi_wt=1.0, phi_res=1.0),
+            )
+        )
+    )
+    best = decide(
+        _inputs(
+            components=(
+                _ART,
+                _component("lumefantrine", resistant_fraction=0.37, phi_wt=0.0, phi_res=0.0),
+            )
+        )
+    )
+    assert worst.probability == pytest.approx(partial.bound.lower)
+    assert best.probability == pytest.approx(partial.bound.upper)
+
+
+def test_the_reported_probability_never_exceeds_what_the_modelled_components_permit() -> None:
+    """The invariant stated as the regulator would read it, over several mixtures."""
+    for resistant_fraction in (0.0, 0.05, 0.4, 0.8, 1.0):
+        component = _component(
+            "artemisinin",
+            resistant_fraction=resistant_fraction,
+            phi_wt=ART_WT,
+            phi_res=ART_RES,
+        )
+        decision = decide(_inputs(components=(component,), therapy=_al_scope()))
+        assert decision.bound is not None
+        assert decision.probability is not None
+        modelled_failure = component.expected_failure()
+        # What the modelled components alone permit: F can only shrink from here.
+        assert decision.bound.lower == pytest.approx(1.0 - modelled_failure)
+        assert decision.bound.lower <= decision.probability <= decision.bound.upper
+
+
+def test_a_partial_result_still_cannot_wear_the_whole_therapys_name() -> None:
+    """PR #11's guard must survive the bound: an interval is not a licence to use the name."""
+    decision = decide(_inputs(components=(_ART,), therapy=_al_scope()))
+
+    assert decision.therapy_name is None
+    assert decision.bound is not None
+    assert "Artemether-lumefantrine" not in decision.label
+    assert "lumefantrine refused" in decision.label
+
+
+def test_a_whole_therapy_gets_a_point_answer_and_no_bound() -> None:
+    """The bound exists only where something was not modelled."""
+    partner = _component("piperaquine", resistant_fraction=0.1, phi_wt=PPQ_WT, phi_res=PPQ_RES)
+    decision = decide(_inputs(components=(_ART, partner)))
+
+    assert decision.therapy_name is not None
+    assert decision.bound is None
+
+
+def test_a_withheld_decision_states_no_bound() -> None:
+    """Withholding declines to state a probability, so it may not state an interval either."""
+    assumed = _component(
+        "artemisinin",
+        resistant_fraction=0.2,
+        phi_wt=ART_WT,
+        phi_res=ART_RES,
+        phi_source=PhiSource.ASSUMED,
+    )
+    decision = decide(_inputs(components=(assumed,), therapy=_al_scope()))
+
+    assert decision.answered is False
+    assert decision.withheld is not None
+    assert decision.bound is None
+
+
+def test_the_legacy_curve_gets_no_bound_because_its_figure_is_not_a_product() -> None:
+    """A bound follows from ``F = prod(q_c)``, and the legacy curve does not compute that.
+
+    The legacy form averages resistant-class frequencies and ignores ``phi`` entirely, so
+    its per-component figure is not a failure probability and no bound follows from it.
+    Emitting one anyway would be arithmetic borrowed from a model that was not run -- a
+    number carrying the authority of a derivation that does not apply to it.
+
+    A mutation run removed this guard and every other test still passed, which is why this
+    one exists.
+    """
+    policy = DecisionPolicy(response_curve=ResponseCurve.LINEAR_SURVIVAL)
+    decision = decide(_inputs(components=(_ART,), therapy=_al_scope()), policy=policy)
+
+    assert decision.answered is True
+    assert decision.bound is None
+
+    # The same inputs under the genotype mixture do get one, so the difference is the curve
+    # and not something else about this call.
+    mixture = decide(_inputs(components=(_ART,), therapy=_al_scope()))
+    assert mixture.bound is not None
+
+
+def test_contains_rejects_what_lies_outside_the_bound() -> None:
+    """``contains`` is tested on both sides of both ends, not only on values inside it.
+
+    A first mutation run set this method to ``return True`` and all 176 tests still passed,
+    because every caller of it was asserting a value that was genuinely inside.  A helper
+    only ever asked about true cases is a helper no test constrains.
+    """
+    from dse.decision import ProbabilityBound
+
+    bound = ProbabilityBound(lower=0.25, upper=0.75, unmodelled=("lumefantrine",))
+
+    assert bound.contains(0.25) is True
+    assert bound.contains(0.5) is True
+    assert bound.contains(0.75) is True
+    assert bound.contains(0.2499) is False
+    assert bound.contains(0.7501) is False
+    assert bound.contains(0.0) is False
+    assert bound.contains(1.0) is False
+    assert bound.width == pytest.approx(0.5)
+
+
+def test_an_inverted_or_unattributed_bound_is_refused() -> None:
+    """The type cannot be built into a shape that would misreport."""
+    from dse.decision import ProbabilityBound
+
+    with pytest.raises(ValueError, match="inverted"):
+        ProbabilityBound(lower=0.8, upper=0.2, unmodelled=("lumefantrine",))
+    with pytest.raises(ValueError, match="must name at least one"):
+        ProbabilityBound(lower=0.2, upper=0.8, unmodelled=())
+    with pytest.raises(ValueError, match="probability in"):
+        ProbabilityBound(lower=-0.1, upper=0.8, unmodelled=("lumefantrine",))
