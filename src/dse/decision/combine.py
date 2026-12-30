@@ -107,6 +107,7 @@ __all__ = [
     "DecisionPolicy",
     "EvidenceBasis",
     "GenotypeClass",
+    "ProbabilityBound",
     "Provenance",
     "ResponseCurve",
     "TherapyComponent",
@@ -434,6 +435,74 @@ class DecisionPolicy:
 
 
 @dataclass(frozen=True)
+class ProbabilityBound:
+    """What ``P(works)`` could be once an unmodelled component is allowed for.
+
+    A partial therapy's point answer is not an estimate of the therapy -- it is one end of
+    an interval, and which end follows from the arithmetic rather than from a convention.
+
+    The failure model is a product over components, ``F = prod(q_c)``, and
+    ``P(works) = 1 - F``.  A therapy fails only if every component fails.  So an unmodelled
+    component with ``q`` somewhere in ``[0, 1]`` can only make ``F`` **smaller** than the
+    modelled components alone give::
+
+        F_true = F_modelled * q_unmodelled  in  [0, F_modelled]
+        P_true = 1 - F_true                 in  [1 - F_modelled, 1]
+
+    The point answer ``1 - F_modelled`` is therefore the **lower** bound on ``P(works)``,
+    attained only when every unmodelled component has failed completely.  It is the
+    pessimistic end, not the optimistic one, and that is exactly how the regulatory
+    assessment recorded in :class:`TherapyScope` came to read 31.1% predicted *failure* for
+    a therapy whose measured failure was 0.000: dropping lumefantrine did not flatter
+    artemether-lumefantrine, it assumed the lumefantrine half had already lost.
+
+    The width is the finding.  ``[1 - F_modelled, 1]`` is as wide as ``F_modelled``, and for
+    an artemisinin-based combination read from the artemisinin alone that is most of the
+    range.  An interval that wide says the framework cannot usefully answer for this
+    therapy, which is a true statement about the evidence and more use than a point value
+    that hides it.
+
+    ``lower`` is reported rather than inferred so that a reader never has to recover it from
+    ``predicted_failure``, and ``unmodelled`` names the components the width is owed to.
+    """
+
+    lower: float
+    upper: float
+    unmodelled: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        for field_name, value in (("lower", self.lower), ("upper", self.upper)):
+            if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+                raise ValueError(f"{field_name} must be a probability in [0, 1]")
+        if self.lower > self.upper:
+            raise ValueError(
+                f"the bound is inverted: lower {self.lower} exceeds upper {self.upper}"
+            )
+        if not self.unmodelled:
+            raise ValueError(
+                "a probability bound exists because some component was not modelled, so it "
+                "must name at least one. A complete therapy has a point answer, not a bound."
+            )
+
+    def contains(self, probability: float) -> bool:
+        """True when ``probability`` lies inside this bound."""
+        return self.lower <= probability <= self.upper
+
+    @property
+    def width(self) -> float:
+        """How much of the range the unmodelled components leave open."""
+        return self.upper - self.lower
+
+    def describe(self) -> str:
+        """One line fit to print beside an answer."""
+        return (
+            f"P(works) lies in [{self.lower:.4f}, {self.upper:.4f}] once "
+            f"{', '.join(self.unmodelled)} is allowed for; the reported value is the lower "
+            "end, which assumes that component has failed completely"
+        )
+
+
+@dataclass(frozen=True)
 class DecisionInputs:
     """Everything Layer 4 needs, and deliberately nothing more.
 
@@ -486,6 +555,12 @@ class Decision:
     that reads ``probability`` without checking ``withheld`` gets ``None`` rather than a
     plausible number, which is the intended failure mode.
 
+    ``bound`` is set whenever any declared component was refused and an answer was still
+    given.  It is ``None`` for a complete therapy, where the point answer is the answer, and
+    ``None`` when the answer is withheld, where stating an interval would be stating the
+    probability claim the refusal just declined to make.  See :class:`ProbabilityBound` for
+    why the point answer is the interval's **lower** end.
+
     ``therapy`` travels with the answer rather than beside it.  A label a caller must
     remember to print is a label that will eventually not be printed, and
     :class:`TherapyScope` records what that cost once.  :attr:`therapy_name` is ``None``
@@ -498,6 +573,7 @@ class Decision:
     therapy: TherapyScope
     probability: float | None
     withheld: str | None
+    bound: ProbabilityBound | None
     predicted_failure: float | None
     component_failures: dict[str, float]
     chemistry_score: float
@@ -547,6 +623,7 @@ def _withhold(inputs: DecisionInputs, reason: str, curve: ResponseCurve) -> Deci
         therapy=inputs.therapy,
         probability=None,
         withheld=reason,
+        bound=None,
         predicted_failure=None,
         component_failures={},
         chemistry_score=inputs.chemistry_score,
@@ -645,13 +722,32 @@ def decide(inputs: DecisionInputs, *, policy: DecisionPolicy | None = None) -> D
         per_component = {item.name: item.resistant_frequency() for item in inputs.components}
         failure = sum(per_component.values()) / len(per_component)
 
+    probability = 1.0 - failure
+    # An unmodelled component can only shrink ``F``, so the point answer is the interval's
+    # lower end.  ``ProbabilityBound`` carries the arithmetic and the reason it runs this way.
+    #
+    # Only under the genotype mixture, because only there is ``F`` a product.  The legacy
+    # curve averages resistant-class frequencies and ignores ``phi`` entirely, so its figure
+    # is not a failure probability and no bound follows from it; a bound computed the same
+    # way there would be arithmetic borrowed from a model that was not run.
+    bound = (
+        ProbabilityBound(
+            lower=probability,
+            upper=1.0,
+            unmodelled=tuple(item.name for item in inputs.therapy.refused),
+        )
+        if inputs.therapy.refused and policy.response_curve is ResponseCurve.GENOTYPE_MIXTURE
+        else None
+    )
+
     return Decision(
         inchikey=inputs.inchikey,
         region_code=inputs.region_code,
         year=inputs.year,
         therapy=inputs.therapy,
-        probability=1.0 - failure,
+        probability=probability,
         withheld=None,
+        bound=bound,
         predicted_failure=failure,
         component_failures=per_component,
         chemistry_score=inputs.chemistry_score,

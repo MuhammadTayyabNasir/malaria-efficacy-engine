@@ -683,3 +683,143 @@ def test_a_strict_policy_refuses_the_assembled_therapy_whose_phi_was_assumed(
     )
     assert decision.withheld is not None
     assert decision.probability is None
+
+
+# --------------------------------------------------------------------------------------
+# WHO's 2026 compendium: the grades that may and may not become a genotype class
+# --------------------------------------------------------------------------------------
+
+
+def test_the_accepted_strengths_cannot_admit_a_potential_marker() -> None:
+    """WHO's weakest grade must not become a failure probability.
+
+    The compendium defines a potential marker as one supported by a *single* evidence
+    domain.  For lumefantrine that domain is the laboratory, with no clinical and no
+    genetic-epidemiology support at all, under a summary text saying the review "did not
+    identify any validated or candidate molecular markers associated with lumefantrine
+    resistance".  Admitting it would let Layer 4 attach a 28-day treatment-failure
+    probability to a genotype class WHO says has no established link to any outcome.
+    """
+    from dse.decision.assemble import ACCEPTED_STRENGTHS, STRENGTH_BASIS
+
+    assert "potential_marker" not in ACCEPTED_STRENGTHS
+    # Known to the vocabulary, so widening is a deliberate act and not a KeyError.
+    assert STRENGTH_BASIS["potential_marker"] is EvidenceBasis.UNKNOWN
+
+
+def test_lumefantrine_is_refused_and_the_refusal_names_the_potential_grade(
+    markers: pd.DataFrame,
+) -> None:
+    """The refusal must say which grades were found, so a reader can check WHO rather than us."""
+    with pytest.raises(AssemblyError, match="no marker usable as a genotype class") as caught:
+        assemble_component(
+            "lumefantrine",
+            markers=markers,
+            frequencies=_frequencies("pfmdr1", [None]),
+            region_code=REGION,
+            year=YEAR,
+            phi_wild_type=PHI_WT,
+            phi_marker=PHI_RES,
+            phi_source=PhiSource.CLINICAL,
+        )
+    assert "potential_marker" in str(caught.value)
+
+
+def test_a_potential_marker_admitted_on_purpose_still_cannot_reach_an_answer(
+    markers: pd.DataFrame,
+) -> None:
+    """Widening is allowed, but the resulting basis is UNKNOWN and the policy refuses it.
+
+    Two gates, not one: a caller who overrides ``ACCEPTED_STRENGTHS`` does not thereby get
+    a number out of the decision layer.
+    """
+    component = assemble_component(
+        "lumefantrine",
+        markers=markers,
+        frequencies=_frequencies("pfmdr1", [None]),
+        region_code=REGION,
+        year=YEAR,
+        phi_wild_type=PHI_WT,
+        phi_marker=PHI_RES,
+        phi_source=PhiSource.CLINICAL,
+        accepted_strengths=frozenset({"potential_marker"}),
+    )
+    assert component.basis is EvidenceBasis.UNKNOWN
+
+    decision = decide(
+        DecisionInputs(
+            inchikey="DYLGFOYVTXJFJP-MYYYXRDXSA-N",
+            region_code=REGION,
+            year=YEAR,
+            therapy=TherapyScope.whole("Lumefantrine", ("lumefantrine",)),
+            chemistry_score=0.9,
+            components=(component,),
+        )
+    )
+    assert decision.answered is False
+    assert decision.probability is None
+
+
+def test_the_same_gene_and_alteration_is_graded_per_drug_and_never_per_gene(
+    markers: pd.DataFrame,
+) -> None:
+    """``pfmdr1`` amplification: validated for mefloquine, merely potential for lumefantrine.
+
+    One gene, one alteration, two grades, in the same WHO document.  This is the fact that
+    makes reading a frequency table by gene symbol alone unsafe, and it is the mistake
+    recorded in ``docs/REVIEW_PR8.md``.  If these two ever carry the same grade, something
+    has copied one across to the other.
+    """
+
+    def amplification(drug: str) -> set[str]:
+        rows = markers_for_drug(markers, drug)
+        return set(
+            rows[rows["mutation_kind"] == "copy_number_amplification"]["association_strength"]
+        )
+
+    assert amplification("mefloquine") == {"validated"}
+    assert amplification("lumefantrine") == {"potential_marker"}
+    assert amplification("mefloquine") != amplification("lumefantrine")
+
+
+def test_amodiaquine_has_candidate_markers_but_is_still_refused_for_two_genes(
+    markers: pd.DataFrame,
+) -> None:
+    """The 2026 compendium upgraded amodiaquine; the refusal moved, it did not disappear.
+
+    WHO's 2022 strategy said there were no known validated markers for amodiaquine.  Its
+    2026 compendium grades two as ``Candidate marker (Epi. & Lab.)``: ``Pfmdr1 N86Y`` and
+    the five-locus ``Pfcrt`` 7G8 haplotype.  ``candidate_or_associated`` *is* accepted, so
+    the grading gate now opens -- and the next gate holds, because those two markers are in
+    two different genes and marker frequencies do not carry their joint distribution.
+    """
+    rows = markers_for_drug(markers, "amodiaquine")
+    candidates = rows[rows["association_strength"] == "candidate_or_associated"]
+    assert set(candidates["marker_gene"]) == {"pfmdr1", "pfcrt"}
+
+    with pytest.raises(AssemblyError, match="exposed to more than one gene"):
+        assemble_component(
+            "amodiaquine",
+            markers=markers,
+            frequencies=_frequencies("pfmdr1", ["N86Y"]),
+            region_code=REGION,
+            year=YEAR,
+            phi_wild_type=PHI_WT,
+            phi_marker=PHI_RES,
+            phi_source=PhiSource.CLINICAL,
+        )
+
+
+def test_bare_k76t_is_not_amodiaquines_candidate_haplotype(markers: pd.DataFrame) -> None:
+    """The committed WHO download carries bare ``K76T``; amodiaquine's candidate is not that.
+
+    The compendium grades bare ``pfcrt K76T`` as a *validated* marker of **chloroquine**
+    resistance and grades amodiaquine against the five-locus haplotype
+    ``C72S+K76T+A220S+N326D+I356L`` instead.  ``data/who/`` carries bare ``K76T`` in 205
+    rows over 10 countries and nothing that identifies the haplotype, so if these two ever
+    became the same string the download would silently answer a different drug's question.
+    """
+    amodiaquine_pfcrt = markers_for_drug(markers, "amodiaquine")
+    alleles = set(amodiaquine_pfcrt[amodiaquine_pfcrt["marker_gene"] == "pfcrt"]["mutation"])
+    assert alleles == {"C72S+K76T+A220S+N326D+I356L"}
+    assert "K76T" not in alleles

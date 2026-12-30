@@ -80,18 +80,33 @@ INCHIKEY_LENGTH: Final[int] = 27
 
 #: How strong the literature says the drug-marker link is.
 #:
-#: The first four are WHO's own words.  ``listed_molecular_marker`` is this file's
-#: label, and the distinction matters: WHO applies its validated / candidate scheme
-#: ONLY to PfK13.  For every other drug its Table 3 simply tabulates a gene and a
-#: mutation without grading the link, so calling pfcrt K76T "validated" would put a word
-#: in WHO's mouth.  ``not_associated`` records a mutation examined and found innocent.
+#: All but ``listed_molecular_marker`` and ``not_associated`` are WHO's own words.
+#:
+#: **This changed in 2026 and the old comment here was wrong.**  It said WHO applied its
+#: grading scheme only to PfK13.  That was true of the 2020 Table 3 and is no longer true:
+#: WHO's *Compendium of molecular markers for antimalarial drug resistance* (21 October
+#: 2026, contents version 2.0 of 8 July 2026) grades **every** drug it covers on a
+#: three-level scale defined by how many evidence domains support the link -- potential
+#: (one domain), candidate (two specific domains), validated (laboratory and clinical, or
+#: all three).  ``potential_marker`` exists because of that document.
+#:
+#: ``listed_molecular_marker`` remains this file's own label for a 2020 Table 3 row the
+#: compendium has not yet been read against; it is not a WHO grade and is named so as to be
+#: obviously ours.  ``not_associated`` records a mutation examined and found innocent.
+#:
+#: Ordering note for callers: ``potential_marker`` is **weaker** than
+#: ``candidate_or_associated``, and ``dse.decision.assemble.ACCEPTED_STRENGTHS`` does not
+#: include it.  A potential marker rests on one evidence domain, which for every drug
+#: graded that way today is the laboratory -- no clinical outcome data at all -- and a
+#: failure probability attached to it would assert what WHO says is unsupported.
 ALLOWED_STRENGTHS: Final[frozenset[str]] = frozenset(
     {
-        "validated",  # WHO: both association and in-vitro criteria met (PfK13 only)
-        "candidate_or_associated",  # WHO: one of the two criteria met (PfK13 only)
+        "validated",  # WHO: laboratory and clinical, or all three domains
+        "candidate_or_associated",  # WHO: two specific domains
+        "potential_marker",  # WHO 2026 compendium: ONE evidence domain only
         "yet_to_be_validated",  # WHO's wording: resistance expected, no marker validated
         "resistance_not_documented",  # WHO's wording: no resistance reported at all
-        "listed_molecular_marker",  # tabulated by WHO without a grade
+        "listed_molecular_marker",  # tabulated by WHO 2020 without a grade
         "not_associated",  # examined and found not to be associated
     }
 )
@@ -503,20 +518,29 @@ def load_resistance_markers(
 
 
 def _reject_duplicate_markers(frame: pd.DataFrame) -> None:
-    """Refuse a repeated (drug, gene, mutation) triple.
+    """Refuse a repeated (drug, gene, mutation, kind) row.
 
-    Done here rather than with pandera's ``unique``, because two of the three columns are
+    Done here rather than with pandera's ``unique``, because two of the four columns are
     legitimately absent on some rows and pandera's uniqueness check does not treat a
     missing value as a value.  A missing gene is a fact about the drug, so two rows that
-    both say "quinine, no gene, no mutation" really are duplicates.
+    both say "quinine, no gene, no mutation, no kind" really are duplicates.
+
+    ``mutation_kind`` is part of the key because this file's own doctrine says a point
+    mutation and an extra copy of a whole gene are **different markers** of the same gene,
+    and ``mutation`` is deliberately absent for a copy-number row.  Keyed on the triple
+    alone, lumefantrine's two gene-level pfmdr1 rows -- directional allele selection
+    (Humphreys 2007) and the 2026 compendium's ``Amplification``, which are different
+    observations with different grades -- collided and one of them would have had to be
+    dropped or given an invented codon.  A genuine duplicate repeats the kind too, so
+    widening the key costs the check nothing.
     """
     if frame.empty:
         return
-    key = frame[["drug_name", "marker_gene", "mutation"]].fillna("\x00<absent>")
+    key = frame[["drug_name", "marker_gene", "mutation", "mutation_kind"]].fillna("\x00<absent>")
     duplicated = key.duplicated(keep=False)
     if duplicated.any():
         offenders = sorted({tuple(row) for row in key[duplicated].to_numpy().tolist()})
-        raise MechanismKbError(f"duplicated (drug, gene, mutation) rows: {offenders}")
+        raise MechanismKbError(f"duplicated (drug, gene, mutation, kind) rows: {offenders}")
 
 
 def load_combinations(path: Path | str | None = None) -> pd.DataFrame:

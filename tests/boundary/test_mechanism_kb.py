@@ -513,6 +513,37 @@ def test_loader_refuses_two_identical_no_marker_rows(
         load_resistance_markers(_write(tmp_path, minimal))
 
 
+def test_two_gene_level_rows_of_different_kinds_are_not_duplicates(
+    tmp_path: Path, minimal: dict[str, Any]
+) -> None:
+    """A point mutation and an extra copy of a gene are different markers of that gene.
+
+    ``mutation`` is deliberately absent for a copy-number row, so keyed on
+    (drug, gene, mutation) alone lumefantrine's two gene-level ``pfmdr1`` rows collide:
+    directional allele selection (Humphreys 2007) and the 2026 compendium's
+    ``Amplification``, which are different observations carrying different grades.  The key
+    includes ``kind``, which is what this file's own doctrine about mechanisms requires.
+
+    The guard against genuine duplicates is unaffected and is pinned by the two tests
+    above, which repeat a whole row including its kind.
+    """
+    gene_level = {
+        "gene": "pfmdr1",
+        "mutation": None,
+        "kind": "allele_selection",
+        "strength": "yet_to_be_validated",
+        "citation": "src",
+    }
+    amplified = dict(gene_level, kind="copy_number_amplification", strength="potential_marker")
+    minimal["drugs"][0]["markers"] = [gene_level, amplified]
+
+    frame = load_resistance_markers(_write(tmp_path, minimal))
+
+    assert len(frame) == 2
+    assert set(frame["mutation_kind"]) == {"allele_selection", "copy_number_amplification"}
+    assert set(frame["association_strength"]) == {"yet_to_be_validated", "potential_marker"}
+
+
 def test_loader_refuses_the_same_drug_twice(tmp_path: Path, minimal: dict[str, Any]) -> None:
     minimal["drugs"].append(dict(minimal["drugs"][0]))
     with pytest.raises(MechanismKbError, match="appears twice"):

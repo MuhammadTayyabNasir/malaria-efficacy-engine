@@ -92,6 +92,21 @@ sources:
     url: https://www.who.int/publications/i/item/9789240060265
     as_of: 2022-11-18
     kind: who_guidance
+  who_compendium_2026:
+    citation: >-
+      World Health Organization. Compendium of molecular markers for antimalarial drug
+      resistance. Geneva: WHO; technical document published 21 October 2026; contents
+      "Molecular markers of antimalarial drug resistance: summary texts and tables"
+      and "Methods and thresholds", both version 2.0, 8 July 2026. Supersedes the 2020
+      Table 3 grading for every drug it covers. Table 1 of the methods document defines
+      three levels by how many evidence domains support the link: POTENTIAL (one domain
+      only -- laboratory or clinical or genetic epidemiology), CANDIDATE (laboratory and
+      genetic epidemiology, or clinical and genetic epidemiology), VALIDATED (laboratory
+      and clinical, or all three). The per-marker grades are published as a workbook with
+      one sheet per drug.
+    url: https://www.who.int/publications/m/item/compendium-of-molecular-markers-for-antimalarial-drug-resistance
+    as_of: 2026-10-21
+    kind: who_guidance
   sidhu_2002:
     citation: >-
       Sidhu ABS, Verdier-Pinard D, Fidock DA. Chloroquine resistance in Plasmodium
@@ -271,13 +286,34 @@ drugs:
       - gene: pfmdr1
         mutation: N86Y
         kind: point_mutation
-        strength: yet_to_be_validated
-        citation: who_2020_table3
+        strength: candidate_or_associated
+        citation: who_compendium_2026
         note: >-
-          WHO's Table 3 entry for amodiaquine is the words "Yet to be validated"; the
-          same row notes that studies show amodiaquine selects for pfmdr1 86Y. The
-          selection is recorded; the drug-marker association is not validated. WHO
-          restated in 2022 that there are no known validated markers for amodiaquine.
+          UPGRADED from `yet_to_be_validated` on WHO's 2026 compendium, which grades this
+          "Candidate marker (Epi. & Lab.)" on the Amodiaquine (Pf) sheet -- genetic
+          epidemiology and laboratory evidence, no clinical. WHO's 2020 Table 3 said only
+          "Yet to be validated" and its 2022 strategy restated that there were no known
+          validated markers for amodiaquine; the 2026 compendium is the later document and
+          this row follows it. Candidate is not validated: the compendium's own summary
+          text says the clinical association with treatment outcome is limited and that
+          additional genetic changes are probably needed for a clinically significant
+          effect. NOTE for anyone joining this to survey data: the WHO Malaria Threats Map
+          download measures pfmdr1 only as copy number (GENOTYPE is WT or MC and the
+          mutation column is empty in all 649 rows), so N86Y cannot be read from it at all.
+      - gene: pfcrt
+        mutation: C72S+K76T+A220S+N326D+I356L
+        kind: haplotype_codon
+        strength: candidate_or_associated
+        citation: who_compendium_2026
+        note: >-
+          The 2026 compendium's second amodiaquine marker, graded "Candidate marker
+          (Epi. & Lab.)" against the 7G8 reference strain. It is a FIVE-LOCUS HAPLOTYPE,
+          not bare K76T. Bare pfcrt K76T is graded in the same compendium as a validated
+          marker of CHLOROQUINE resistance, and amodiaquine is a different drug with a
+          different row; the WHO Malaria Threats Map download carries bare K76T (205 rows,
+          10 countries) and nothing that identifies this haplotype, so reading that K76T as
+          this class would substitute one genotype for another. Recorded as
+          `haplotype_codon` because it is only meaningful as the whole combination.
       - gene: pfmdr1
         mutation: null
         kind: allele_selection
@@ -346,12 +382,18 @@ drugs:
       - gene: pfmdr1
         mutation: null
         kind: copy_number_amplification
-        strength: listed_molecular_marker
-        citation: price_2004
+        strength: validated
+        citation: who_compendium_2026
         note: >-
           The marker is extra copies of the whole pfmdr1 gene, not a change at one
-          codon, so `mutation` is deliberately absent rather than guessed. WHO's Table 3
-          records it as "Pfmdr1 increased copy number".
+          codon, so `mutation` is deliberately absent rather than guessed. WHO's 2020
+          Table 3 recorded it ungraded as "Pfmdr1 increased copy number"; the 2026
+          compendium grades it "Validated marker (Epi., Lab. & Clin.)" on the Mefloquine
+          (Pf) sheet -- all three evidence domains -- so UPGRADED from
+          `listed_molecular_marker`. Price 2004 is the laboratory and clinical evidence
+          the compendium cites. Compare lumefantrine, where the compendium grades the
+          SAME gene and the SAME alteration merely `potential`: the grade belongs to the
+          drug-marker pair, never to the gene.
 
   - drug_name: lumefantrine
     drug_class: aryl-amino alcohol
@@ -373,7 +415,30 @@ drugs:
           is selection in the opposite direction to amodiaquine's 86Y, and the kind is
           recorded as `wild_type_allele_selection` so N86 can never be read as a
           resistance mutation. WHO restated in 2022 that there are no known validated
-          markers for lumefantrine.
+          markers for lumefantrine, and its 2026 compendium still records no validated or
+          candidate marker. That compendium considered PfMDR1 N86 and 184F explicitly and
+          did NOT include them as markers of resistance, so this row stays at
+          `yet_to_be_validated` and must not be upgraded on the strength of the
+          compendium's lumefantrine sheet, which is about a different alteration.
+      - gene: pfmdr1
+        mutation: null
+        kind: copy_number_amplification
+        strength: potential_marker
+        citation: who_compendium_2026
+        note: >-
+          The ONLY row on the 2026 compendium's Lumefantrine (Pf) sheet, graded "Potential
+          marker (Lab.)": laboratory evidence alone, in a single domain, with the clinical
+          and genetic-epidemiology columns empty. The compendium's own words are that the
+          review "did not identify any validated or candidate molecular markers associated
+          with lumefantrine resistance" and that this one potential marker rests on in vitro
+          evidence. `potential` is the WEAKEST of the compendium's three levels and sits
+          below `candidate`, so this row is deliberately NOT in
+          `dse.decision.assemble.ACCEPTED_STRENGTHS`: attaching a failure probability to it
+          would assert a genotype-to-outcome mapping on in-vitro evidence that WHO states
+          has no clinical support. The same gene and the same alteration are graded
+          VALIDATED for mefloquine in the same document; copying that grade across is the
+          mistake recorded in docs/REVIEW_PR8.md and the reason
+          `resolve_component_marker` takes `measured_kinds`.
       - gene: pfmdr1
         mutation: null
         kind: allele_selection

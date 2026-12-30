@@ -121,7 +121,18 @@ def _render(assembly: TherapyAssembly, decision: Decision, *, verbose: bool) -> 
         if verbose and refusal.detail:
             typer.echo(f"            {refusal.detail}")
     if decision.answered:
-        typer.echo(f"P(works)            : {decision.probability:.4f}")
+        if decision.bound is None:
+            typer.echo(f"P(works)            : {decision.probability:.4f}")
+        else:
+            # Never the bare point value for a partial therapy.  The point value is the
+            # bound's lower end and means "every unmodelled component has already failed";
+            # printed alone it reads as an estimate of the whole therapy, which is the
+            # error TherapyScope exists to record.
+            typer.echo(
+                f"P(works)            : [{decision.bound.lower:.4f}, "
+                f"{decision.bound.upper:.4f}] -- an interval, not a point"
+            )
+            typer.echo(f"  bound             : {decision.bound.describe()}")
         typer.echo(f"predicted failure   : {decision.predicted_failure:.4f}")
         typer.echo(f"rests on imputed pi : {decision.rests_on_imputed}")
         typer.echo(f"rests on non-clinical phi: {decision.rests_on_predicted_phi}")
