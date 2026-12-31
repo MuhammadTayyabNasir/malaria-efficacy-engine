@@ -272,6 +272,9 @@ disease would answer, and no second disease has been attempted. Claiming the fra
 property for all four layers on the strength of a test that covers one would be the same
 kind of overstatement this document exists to remove.
 
+[`SCOPE.md`](SCOPE.md) §1 puts a number on it: 15 of the 41 files under `src/dse/` carry
+malaria's vocabulary, and 0 of the 4 under `src/dse/pipeline/` do.
+
 ---
 
 ## 5. What is not built, stated as plainly as what is
