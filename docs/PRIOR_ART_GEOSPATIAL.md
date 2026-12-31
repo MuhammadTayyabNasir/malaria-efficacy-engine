@@ -176,9 +176,16 @@ training set. That number belongs in the roadmap.
 
 **The framework pivot survives either way.** Even on the most pessimistic reading — that
 the join is open only because it is awkward — the contribution that remains is the one
-the pivot was for: a reproducible, disease-agnostic framework in which the chemistry
-layer, the mechanism layer and the epidemiology layer are separate, testable components
-with an enforced rule against leakage between them. Nothing found in this search offers
+the pivot was for: a reproducible framework in which the chemistry layer, the mechanism
+layer and the epidemiology layer are separate, testable components with an enforced rule
+against leakage between them.
+
+*Qualified 31 December 2026.* This sentence read "a reproducible, **disease-agnostic**
+framework". The word is not retracted as an aim and is withdrawn as a present-tense claim:
+disease-agnosticism is machine-checked for `src/dse/pipeline/` alone, a second disease
+(tuberculosis) has reached Layer 1 and no further, and 15 of the 41 files under `src/dse/`
+carry malaria's vocabulary. [`SCOPE.md`](SCOPE.md) §1–§2 has the counts. The separability
+claim in this sentence is unaffected and stands. Nothing found in this search offers
 that; every adjacent paper is a bespoke model for one marker set or one drug class.
 
 ## What could not be checked, and why

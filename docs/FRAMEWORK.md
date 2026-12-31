@@ -10,13 +10,20 @@ malaria predictor. This describes what exists in `src/dse/`, not what is planned
 > not out of this pipeline. All ten plugins registered below are Layer 1 plugins.
 > [`ARCHITECTURE_LAYERS.md`](ARCHITECTURE_LAYERS.md) describes the four layers, says which
 > three of them join, and states what each layer's output is allowed to mean.
+>
+> **[`SCOPE.md`](SCOPE.md) is the load-bearing statement of what this framework covers and
+> what it does not**, with a measured count behind each claim. Read it before quoting this
+> document's framework property anywhere outside it.
 
 ## The idea in one paragraph
 
 A **study** is a question of the form *"for organism X, using data source Y, which
 molecules work?"* The framework knows how to answer that question in general. A study
-says which organism, which source, which threshold. Malaria is one study. The engine
-contains no malaria.
+says which organism, which source, which threshold. Malaria is one study. **Layer 1's
+orchestration engine — `src/dse/pipeline/` — contains no malaria.** The rest of `src/dse/`
+does: 15 of its 41 files, 153 occurrences, counted in [`SCOPE.md`](SCOPE.md) §1. The
+sentence here read "The engine contains no malaria" until 31 December 2026, which was true
+of the four files the test covers and not of the package the reader would take it for.
 
 ## The proof that it is a framework
 
@@ -125,10 +132,17 @@ Four steps, none of which touch `src/dse/pipeline/`:
 3. If it needs a different molecule representation, `@register_featuriser(...)`.
 4. Run it.
 
-**If step 1 alone is enough, the framework claim is proven.** If any step requires
+**If step 1 alone is enough, the Layer 1 framework claim is proven.** If any step requires
 editing the engine, the seam was in the wrong place and that is worth knowing — a
 negative result here is still a result, and is more honest than quietly widening a
 plugin interface until it fits.
+
+*Qualified 31 December 2026: this read "the framework claim is proven".* Step 1 **was**
+enough — `src/dse/studies/tuberculosis.py` (commit `74359d6`) needed no new field, no new
+plugin and no widened interface. What that proves is bounded by what the four steps touch,
+which is Layer 1. They produce no knowledge base, no marker frequency and no decision, and
+there is no `artifacts/tuberculosis/`. The four-layer framework claim is **not** proven by
+this route and is not proven by any other yet. [`SCOPE.md`](SCOPE.md) §2.
 
 ## What is deliberately not here yet
 

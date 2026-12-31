@@ -1,8 +1,16 @@
 # Malaria Efficacy Engine
 
-A generic, contract-driven data-science engine for predicting compound efficacy and
-safety against a named disease, instantiated first for **malaria (*Plasmodium
-falciparum*)**.
+A contract-driven data-science engine for predicting compound efficacy against a named
+disease, instantiated first — and so far only — for **malaria (*Plasmodium falciparum*)**.
+
+> **Corrected 31 December 2026.** This line previously read "A generic, contract-driven
+> data-science engine for predicting compound efficacy **and safety**". Both words were
+> overclaims and neither is deleted quietly. *Generic*: the framework property is
+> machine-checked for `src/dse/pipeline/` only, and 15 of the 41 files under `src/dse/`
+> carry malaria's vocabulary. *Safety*: `SafetyLabel` and `safety_probability` are declared
+> in `contracts/schemas.py` and exercised by two test modules, and **nothing in `src/`
+> constructs either** — there is no toxicity model, and no `Tox21`/`ClinTox` reference
+> anywhere in the code. See [`docs/SCOPE.md`](docs/SCOPE.md) §1.
 
 Final Year Project, Group 16 — Information Technology University of the Punjab.
 Advisor: Dr. Usman Younis. Co-advisor: Dr. Farrukh Mahmood.
@@ -170,7 +178,8 @@ ratchet rather than a target: critical paths are tested first, and the number fo
 ## Repository layout
 
 ```
-src/dse/              the generic engine — knows nothing about malaria
+src/dse/              the engine. `pipeline/` knows nothing about malaria and a test
+                      enforces it; 15 of 41 files here do. See docs/SCOPE.md §1.
   contracts/          pydantic + pandera schemas; every stage boundary
   ingest/             ChEMBL, WHO GHO; cleaning with a full audit trail
   features/           RDKit descriptors, Morgan, MACCS, Murcko scaffolds
@@ -193,6 +202,8 @@ docs/                 SCM plan, test strategy, quality report
 Start here. These four carry the project's standing state, and are updated as work
 happens rather than written up afterwards:
 
+- [`docs/SCOPE.md`](docs/SCOPE.md) — **what this framework covers, what it does not, and
+  on what evidence**; read it before quoting any number from this repository
 - [`docs/ARCHITECTURE_LAYERS.md`](docs/ARCHITECTURE_LAYERS.md) — the four layers, which
   three of them join, what each number is allowed to mean, and what is not built
 - [`docs/LAYER3_WIRING.md`](docs/LAYER3_WIRING.md) — how Layer 3 reaches Layer 4, the one
@@ -226,7 +237,7 @@ Process:
 |---|---|---|
 | ChEMBL | bioactivity, efficacy labels | CC BY-SA 3.0 |
 | PubChem BioAssay | cross-checks | public domain |
-| Tox21 / ClinTox | toxicity labels | MIT (MoleculeNet) |
+| Tox21 / ClinTox | toxicity labels — **planned, not used**: no code in `src/` references either (31 Dec 2026) | MIT (MoleculeNet) |
 | WHO Global Health Observatory | incidence, trend | CC BY-NC-SA 3.0 IGO |
 
 Datasets are configuration items: versioned by SHA-256 manifest, not by committing
@@ -237,6 +248,11 @@ bytes. See `DatasetManifest`.
 Predictions are computational estimates on public data. They do not replace a
 laboratory assay and must not be the sole basis for any clinical or manufacturing
 decision.
+
+**This has no regulatory standing.** Where it and a national treatment guideline disagree,
+**the guideline prevails immediately** and the discrepancy is a defect report against this
+model, not against the guideline. Scope, and the evidence for each part of it, is in
+[`docs/SCOPE.md`](docs/SCOPE.md).
 
 ## Licence
 
